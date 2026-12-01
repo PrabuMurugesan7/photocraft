@@ -16,6 +16,9 @@ pub(super) struct Planner<'a> {
     visits: usize,
     /// Gradient lookup tables built so far (64 KiB of host memory each, kept in the plan).
     luts: std::cell::Cell<usize>,
+    /// The layer a live stroke paints on the GPU (`Compositor::stroke_begin`): its content is
+    /// sampled wherever the stroke reaches, past its tiles, and no layer is clipped to its bounds.
+    stroke: Option<LayerId>,
 }
 
 /// Most gradient lookup tables one plan keeps (64 MiB): a nested clipped pass-through group
@@ -201,7 +204,14 @@ impl<'a> Planner<'a> {
             checkpoints: Vec::new(),
             visits: 0,
             luts: std::cell::Cell::new(0),
+            stroke: None,
         }
+    }
+
+    /// Plan for a live stroke painting `layer` on the GPU (see [`Planner::stroke`]).
+    pub(super) fn with_stroke(mut self, layer: Option<LayerId>) -> Self {
+        self.stroke = layer;
+        self
     }
 
     pub(super) fn finish(self, root: Slot) -> Plan<'a> {
@@ -592,6 +602,10 @@ impl<'a> Planner<'a> {
     /// The rect a plain layer composites over: its composite bounds when they cover at most half
     /// the canvas (beyond that, compositing everywhere costs less than the copy back).
     fn local_clip(&self, layer: &Layer) -> Option<Rect> {
+        // A live GPU stroke paints past the bounds of its layer and of the groups around it.
+        if self.stroke.is_some() {
+            return None;
+        }
         let canvas = self.cx.canvas;
         let b = bounds::composite_bounds(layer, canvas)?;
         (b.width() as u64 * b.height() as u64 * 2 <= canvas.width() as u64 * canvas.height() as u64).then_some(b)
@@ -703,7 +717,7 @@ impl<'a> Planner<'a> {
     fn surface_tex(&self, p: &mut Pass<'a>, id: LayerId, s: &'a Surface) {
         let dp = s.default_pixel();
         p.color = photocraft_raster::to_rgba(&s.format(), &dp);
-        if s.tile_count() > 0 {
+        if s.tile_count() > 0 || self.stroke == Some(id) {
             p.tex = Some(TexUse { layer: id, role: Role::Content, surface: SurfaceRef::Doc(s) });
         }
     }

@@ -55,10 +55,17 @@ pub struct Plan<'a> {
 
 /// Build the pass list for `doc`.
 pub fn plan(doc: &Document) -> Result<Plan<'_>, Unsupported> {
+    plan_with_stroke(doc, None)
+}
+
+/// [`plan`] while a live stroke paints `stroke`'s content on the GPU: that layer's content pass
+/// samples its texture even with no tiles yet, and no layer is clipped to its bounds, so the
+/// stroke shows wherever it reaches.
+pub fn plan_with_stroke(doc: &Document, stroke: Option<LayerId>) -> Result<Plan<'_>, Unsupported> {
     if doc.mode == photocraft_color::ColorMode::Multichannel {
         return Err(Unsupported("Multichannel inks (printed on the CPU)".into()));
     }
-    let mut p = Planner::new(DocCtx::of(doc));
+    let mut p = Planner::new(DocCtx::of(doc)).with_stroke(stroke);
     let root = p.clear();
     // Start at the topmost layer that hides everything beneath it (an opaque fill layer): the
     // layers below can't change the result, so they cost no passes or uploads.

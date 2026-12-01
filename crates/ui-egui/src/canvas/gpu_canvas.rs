@@ -39,6 +39,7 @@ mod budget;
 mod callback;
 mod compositor_build;
 mod doc_textures;
+mod live_stroke;
 mod pages;
 mod perf;
 mod residency;

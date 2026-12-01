@@ -42,7 +42,9 @@ pub use brush::{
 pub use curve::ResponseCurve;
 pub use mip_cache::{mip_cache_bytes, purge_mip_cache};
 pub use mixer::MixerSettings;
-pub use render::{BrushContext, StrokeRenderer, UnionLive, grid_center, grid_square, render_stroke, render_stroke_clipped};
+pub use render::{
+    BrushContext, DabStream, RoundDab, StrokeRenderer, StrokeStyle, UnionLive, gpu_round_brush, grid_center, grid_square, render_stroke, render_stroke_clipped,
+};
 pub use tile::{GrayTile, StoredTile};
 
 /// One input sample. Missing stylus data paints at full pressure unless Brush Pose supplies it.

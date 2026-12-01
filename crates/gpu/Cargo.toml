@@ -23,6 +23,8 @@ photocraft-color = { workspace = true }
 photocraft-raster = { workspace = true }
 photocraft-doc = { workspace = true }
 photocraft-compose = { workspace = true }
+# Live GPU strokes take their dabs from the CPU brush (`stroke.rs`).
+photocraft-paint = { workspace = true }
 # Camera Raw's per-pixel stages (`camera_raw.rs`) take their constants from the CPU develop.
 photocraft-algo = { workspace = true }
 bytemuck = { workspace = true }

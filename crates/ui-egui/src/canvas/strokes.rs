@@ -394,6 +394,34 @@ impl EngineStroke {
     }
 }
 
+/// Brushes at least this many pixels across show their live stroke as the GPU paints it, where
+/// they can (Preferences › Performance › Preview Large Brush Strokes on the GPU): below it, the
+/// tiles each dab changes are few enough to send to the GPU every frame.
+pub(crate) const GPU_PREVIEW_MIN_SIZE: f32 = 400.0;
+
+/// Preview keys of a stroke's GPU steps start this far above its own key (its CPU steps count up
+/// from the key itself, far below).
+const GPU_KEYS: u64 = 1 << 19;
+
+/// A live stroke the GPU compositor paints (`GpuCanvas::stroke_dabs`): the canvas shows the
+/// document as it was before the stroke, the compositor draws the painted layer from the stroke's
+/// own textures, and no layer tile is sent to the GPU until the commit. The CPU still renders the
+/// stroke on its thread, for the commit.
+pub(crate) struct GpuLive {
+    canvas: crate::gpu_canvas::GpuCanvas,
+    stream: photocraft_paint::DabStream,
+    /// The document before the stroke.
+    pre: Arc<photocraft_doc::Document>,
+    /// Damage of each GPU step (step 0 = the stroke's first dabs).
+    damage: Vec<DRect>,
+}
+
+impl Drop for GpuLive {
+    fn drop(&mut self) {
+        self.canvas.stroke_end();
+    }
+}
+
 /// A stroke shown while it is drawn: the engine renders the real result onto a copy of the
 /// document, on a thread of its own (`PaintThread`), and the canvas redraws only what each step
 /// changed.
@@ -410,12 +438,43 @@ pub(crate) struct LiveStroke {
     pub(super) damage: Vec<DRect>,
     /// Drag points rendered so far.
     fed: usize,
+    /// The GPU paints the preview ([`GpuLive`]), until it can't.
+    pub(super) gpu: Option<GpuLive>,
+    /// Everything the GPU painted, kept after it stops.
+    gpu_all: DRect,
 }
 
 impl LiveStroke {
-    /// The document as the stroke last painted it.
+    /// The document as the canvas shows it: before the stroke while the GPU paints the preview,
+    /// else as the stroke last painted it.
     pub(super) fn doc(&self) -> &std::sync::Arc<photocraft_doc::Document> {
-        &self.paint.shown().doc
+        match &self.gpu {
+            Some(g) => &g.pre,
+            None => &self.paint.shown().doc,
+        }
+    }
+
+    /// Everything the stroke changed on the canvas, on the GPU and the CPU.
+    fn everything(&self) -> DRect {
+        self.damage.iter().fold(self.gpu_all, |a, r| a.union(r))
+    }
+
+    /// Paint `pts`' dabs on the GPU. The GPU stops at the first failure; the canvas then shows
+    /// the CPU's stroke.
+    fn paint_gpu(&mut self, pts: &[photocraft_engine::paint::StrokePoint]) {
+        let Some(g) = self.gpu.as_mut() else { return };
+        let painted = g.stream.push(pts).ok_or_else(|| "a dab the GPU can't paint".to_string()).and_then(|dabs| g.canvas.stroke_dabs(&g.pre, &dabs));
+        match painted {
+            Ok(r) if r.is_empty() => {}
+            Ok(r) => {
+                g.damage.push(r);
+                self.gpu_all = self.gpu_all.union(&r);
+            }
+            Err(e) => {
+                log::info!("live stroke: back to the CPU's preview: {e}");
+                self.gpu = None;
+            }
+        }
     }
 
     /// See `EngineStroke::wants_time`.
@@ -429,11 +488,24 @@ impl LiveStroke {
     }
 
     pub(super) fn display_key(&self) -> u64 {
-        self.key + self.damage.len() as u64
+        match &self.gpu {
+            Some(g) => self.key + GPU_KEYS + g.damage.len() as u64,
+            None => self.key + self.damage.len() as u64,
+        }
     }
 
     /// What changed since the canvas showed preview `key` (0 = the document before the stroke).
     pub(super) fn since(&self, key: u64) -> Option<DRect> {
+        if let Some(seen) = key.checked_sub(self.key + GPU_KEYS).filter(|s| *s < GPU_KEYS) {
+            return match &self.gpu {
+                Some(g) => Some(g.damage.get(usize::try_from(seen).ok()?..)?.iter().fold(DRect::EMPTY, |a, r| a.union(r))),
+                // The GPU stopped: the CPU's stroke replaces everything it painted.
+                None => Some(self.everything()),
+            };
+        }
+        if self.gpu.is_some() {
+            return Some(if key == 0 { self.gpu_all } else { self.everything() });
+        }
         let seen = if key == 0 { 0 } else { usize::try_from(key.checked_sub(self.key)?).ok()? };
         Some(self.damage.get(seen..)?.iter().fold(DRect::EMPTY, |a, r| a.union(r)))
     }
@@ -451,12 +523,15 @@ pub(crate) struct CommittedStroke {
     /// composite when effects laid out over its frame moved with it (a Gradient Overlay spans the
     /// grown layer, #4053; `photocraft_compose::relayout_damage`).
     pub(super) relayout: DRect,
+    /// Everything the GPU painted of the stroke and the stroke's bounds: a cache that showed the
+    /// GPU's preview misses all of it (the commit holds the CPU's pixels).
+    gpu_all: DRect,
 }
 
 impl CommittedStroke {
     #[cfg(test)]
     pub(crate) fn for_test(key: u64, damage: Vec<DRect>) -> Self {
-        Self { doc: photocraft_doc::DocId(0), revision: 0, key, damage, relayout: DRect::EMPTY }
+        Self { doc: photocraft_doc::DocId(0), revision: 0, key, damage, relayout: DRect::EMPTY, gpu_all: DRect::EMPTY }
     }
 
     /// The raw preview key of the live stroke's last step: what a cache showed at release.
@@ -467,6 +542,9 @@ impl CommittedStroke {
 
     /// What a cache that showed raw preview `key` of this stroke at the revision before misses.
     pub(crate) fn since(&self, key: u64) -> Option<DRect> {
+        if !self.gpu_all.is_empty() && key.checked_sub(self.key + GPU_KEYS).is_some_and(|s| s < GPU_KEYS) {
+            return Some(self.gpu_all);
+        }
         let seen = if key == 0 { 0 } else { usize::try_from(key.checked_sub(self.key)?).ok()? };
         Some(self.damage.get(seen..)?.iter().fold(DRect::EMPTY, |a, r| a.union(r)))
     }
@@ -599,6 +677,9 @@ pub(super) fn begin_live_stroke(app: &PhotocraftApp, d: &PaintStroke) -> Option<
         let p = stroke_params(app, d, &app.stylus.stroke_points(&d.points));
         EngineStroke::Brush(Box::new(photocraft_engine::brush_cmds::LiveStroke::begin_with(&app.session, stroke_command(app, d.tool), &p).ok()?))
     };
+    let mut stroke = stroke;
+    let gpu = gpu_live(app, &mut stroke);
+    let gpu_all = gpu.as_ref().map_or(DRect::EMPTY, |g| g.damage.iter().fold(DRect::EMPTY, |a, r| a.union(r)));
     let n = STROKES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 0xff_ffff;
     let damage = vec![stroke.bounds()];
     Some(LiveStroke {
@@ -610,7 +691,53 @@ pub(super) fn begin_live_stroke(app: &PhotocraftApp, d: &PaintStroke) -> Option<
         damage,
         fed: if d.tool == Tool::MixerBrush { 1 } else { d.points.len() },
         preview_failed: false,
+        gpu,
+        gpu_all,
     })
+}
+
+/// The GPU's preview of a Brush, Pencil or Eraser stroke, when its brush is large enough and the
+/// GPU compositor can paint it: a round tip on a visible pixel layer of an RGB document the GPU
+/// draws, with no layer effects on the layer or its groups (`GpuPreview` says the rest). Its
+/// first dabs are painted.
+fn gpu_live(app: &PhotocraftApp, stroke: &mut EngineStroke) -> Option<GpuLive> {
+    let EngineStroke::Brush(live) = stroke else { return None };
+    let preview = live.gpu_preview()?;
+    if !app.session.prefs().performance.large_brush_gpu_preview || preview.stream.size() < GPU_PREVIEW_MIN_SIZE {
+        return None;
+    }
+    let canvas = app.gpu.clone()?;
+    let pre = app.session.active()?.doc.clone();
+    if pre.mode != photocraft_doc::ColorMode::Rgb
+        // A software adapter still composites on the GPU (`RenderPath::current`).
+        || app.render_path.current(pre.id.0).is_some_and(|r| !matches!(r, crate::render_path::CpuReason::SoftwareAdapter))
+        || !canvas.has(pre.id.0, [pre.size.width, pre.size.height])
+        || plain_layer(&pre.layers, preview.layer) != Some(true)
+    {
+        return None;
+    }
+    if !canvas.stroke_begin(pre.id, preview.layer, preview.stream.style()) {
+        return None;
+    }
+    let mut g = GpuLive { canvas, stream: preview.stream, pre, damage: Vec::new() };
+    let first = g.canvas.stroke_dabs(&g.pre, &preview.first).ok()?;
+    g.damage.push(first);
+    Some(g)
+}
+
+/// Whether layer `id` among `layers` is a visible pixel layer that neither it nor a group around
+/// it has layer effects on (`None` when it isn't there).
+fn plain_layer(layers: &[photocraft_doc::Layer], id: photocraft_doc::LayerId) -> Option<bool> {
+    for l in layers {
+        let shown = l.visible && !photocraft_compose::effects::has_effects(l);
+        if l.id == id {
+            return Some(shown && matches!(l.content, photocraft_doc::LayerContent::Raster(_)));
+        }
+        if let Some(inside) = l.children().and_then(|c| plain_layer(c, id)) {
+            return Some(inside && shown);
+        }
+    }
+    None
 }
 
 /// Render the points of `stroke` the live stroke hasn't seen yet, with the pen pressure, tilt and
@@ -636,6 +763,7 @@ pub(super) fn feed_live_stroke_waiting(app: &mut PhotocraftApp, stroke: &PaintSt
         .collect();
     l.fed = stroke.points.len();
     let started = crate::gpu_canvas::now_ms();
+    l.paint_gpu(&pts);
     l.paint.push(pts);
     let steps = l.paint.catch_up(wait);
     take_steps(app, stroke.tool, steps);
@@ -861,7 +989,9 @@ pub(super) fn commit_brush_stroke(app: &mut PhotocraftApp, d: &PaintStroke) {
         })
         .collect();
     // What the live stroke's thread was still painting, then those points.
-    let LiveStroke { paint, doc, key, mut damage, .. } = l;
+    let LiveStroke { paint, doc, key, mut damage, gpu, gpu_all, .. } = l;
+    // The canvas shows the commit from here: the GPU's textures go.
+    drop(gpu);
     let (steps, stroke) = paint.finish();
     let painted = stroke.and_then(|mut stroke| {
         for step in steps.into_iter().chain((!rest.is_empty()).then(|| stroke.push(&rest))) {
@@ -890,10 +1020,11 @@ pub(super) fn commit_brush_stroke(app: &mut PhotocraftApp, d: &PaintStroke) {
         && let Some((revision, after)) = after
     {
         let relayout = before.map_or(DRect::EMPTY, |b| photocraft_compose::relayout_damage(&b, &after));
-        app.committed_stroke = Some(CommittedStroke { doc, revision, key, damage, relayout });
+        let gpu_all = if gpu_all.is_empty() { gpu_all } else { damage.iter().fold(gpu_all, |a, r| a.union(r)) };
+        app.committed_stroke = Some(CommittedStroke { doc, revision, key, damage, relayout, gpu_all });
     } else {
         // Rendered again from scratch: the commit's damage rect refreshes the stroke.
-        let shown = CommittedStroke { doc, revision: 0, key, damage, relayout: DRect::EMPTY };
+        let shown = CommittedStroke { doc, revision: 0, key, damage, relayout: DRect::EMPTY, gpu_all };
         // Raw preview key 0 = the document itself (its colour display folded in).
         shown_as_document(app, doc, |k| shown.since(k).is_some());
     }

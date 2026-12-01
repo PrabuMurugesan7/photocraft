@@ -1691,6 +1691,9 @@ impl GeneralTip<'_> {
     }
 }
 
+mod stream;
+pub use stream::{DabStream, RoundDab, StrokeStyle, gpu_round_brush};
+
 #[cfg(test)]
 mod reference;
 

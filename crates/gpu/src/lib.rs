@@ -28,6 +28,11 @@
 //!   below the edit, so repeating it (a duplicate or paste and its undo) skips that much more.
 //!   Groups and clipping units stay indivisible.
 //!
+//! - **Live strokes** (`stroke.rs`). While a very large round brush is drawn, the canvas renders
+//!   the document as it was before the stroke and the compositor draws the painted layer from the
+//!   stroke's own per-cell textures, which compute passes update dab by dab; no layer tile is
+//!   uploaded until the CPU's commit.
+//!
 //! Vector masks (rasterised once per mask state into a combined mask texture), layers clipped to
 //! pass-through groups, stroked shapes with clipped layers (fill and stroke split once per shape
 //! state), pattern fills and artboards are planned like everything else. What remains
@@ -63,7 +68,7 @@ use photocraft_raster::{Surface, Tile};
 pub use camera_raw::{CAMERA_RAW_SHADER, CameraRawDevelop};
 pub use camera_raw_tone::{CAMERA_RAW_FILTERS_SHADER, CAMERA_RAW_TONE_SHADER};
 pub use health::{DeviceHealth, Fault};
-pub use plan::{Kernel, Plan, Role, Unsupported, plan};
+pub use plan::{Kernel, Plan, Role, Unsupported, plan, plan_with_stroke};
 pub use timing::{GpuTimer, GpuTiming};
 
 /// GPU compositor. Create once per device; call [`Compositor::render`] per refresh.
@@ -125,6 +130,9 @@ pub struct Compositor {
     /// Timestamp queries measuring how long the GPU spends on a refresh (see
     /// [`Compositor::measure_gpu_time`]); `None` = not measured.
     timer: Option<timing::GpuTimer>,
+    /// A live brush stroke painted on the GPU (`stroke.rs`).
+    stroke: Option<stroke::GpuStroke>,
+    stroke_kit: Option<stroke::StrokeKit>,
 }
 use W::{F, I, U};
 
@@ -142,6 +150,8 @@ mod pipelines;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod readback;
 mod setup;
+mod stroke;
+pub use stroke::STROKE_BUDGET;
 pub use setup::{BuildFailure, BuildFailureKind};
 mod textures;
 

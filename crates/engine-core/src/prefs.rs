@@ -813,6 +813,10 @@ pub struct Performance {
     /// missing. Frames are capped at 240 fps. Off (the default): vsync, smooth but late. Desktop
     /// only.
     pub low_latency_drawing: bool,
+    /// Strokes of very large round brushes show while they are drawn as the GPU paints them, and
+    /// the stroke's pixels are computed once, when it ends (the commit is the same either way).
+    /// Off: the canvas shows the CPU's stroke, re-sending what each dab changed to the GPU.
+    pub large_brush_gpu_preview: bool,
     /// Linux display server (applies at next launch; see [`LinuxDisplayServer`]).
     pub linux_display_server: LinuxDisplayServer,
     /// GPU memory the canvas compositor may hold for layer pages and effect maps, in MB; 0 is
@@ -883,6 +887,7 @@ impl Default for Performance {
             gpu_adapter: String::new(),
             low_resolution_previews: true,
             low_latency_drawing: false,
+            large_brush_gpu_preview: true,
             linux_display_server: LinuxDisplayServer::Auto,
             gpu_memory_mb: 0,
             effect_cache_mb: 768,

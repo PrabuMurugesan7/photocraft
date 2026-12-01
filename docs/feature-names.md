@@ -34,3 +34,7 @@ PhotoCraft's own names for cloning from another frame of a video timeline (Windo
 ## Layered OpenEXR export
 
 - **Layers to OpenEXR…**: File › Export › Layers to OpenEXR… (`file.export.layersToExr`), every layer of an RGB document as one part of a multi-part OpenEXR file, with an optional first part named **Merged** holding the whole document. OpenEXR is the format's own name.
+
+## Large brush preview
+
+- **Preview Large Brush Strokes on the GPU**: Preferences › Performance (`performance.largeBrushGpuPreview`, on by default). While a round brush of 400 px or more paints a visible pixel layer of an RGB document drawn by the GPU canvas, the GPU paints the stroke's preview and the stroke's pixels are sent to the GPU once, when it ends; the committed pixels are the same with it off.

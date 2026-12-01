@@ -323,3 +323,75 @@ fn live_tool_camera_navigation_is_visible_in_the_input_frame() {
         }
     }
 }
+
+/// A very large round brush previews on the GPU (Preferences › Performance › Preview Large Brush
+/// Strokes on the GPU): the canvas shows the stroke while it is drawn without sending one layer
+/// tile to the GPU, and release leaves what it showed (the commit's 8-bit dither aside). With the
+/// preference off, the same stroke sends the tiles it changes, as smaller brushes do.
+#[test]
+fn a_large_brush_previews_on_the_gpu_without_uploading_layer_tiles() {
+    let _gpu = photocraft_testkit::gpu_lock();
+    let Some(mut h) = harness() else { return };
+    h.run_steps(4);
+    for on in [true, false] {
+        {
+            let app = h.state_mut();
+            while app.session.active().is_some() {
+                app.run("file.close", json!({"discard": true})).expect("close");
+            }
+            app.run("file.new", json!({"width": 1600, "height": 1000, "background": "white"})).expect("new");
+            app.run("edit.fill", json!({"color": "#1a2550"})).expect("fill");
+            app.run("layer.new.layer", json!({})).expect("layer");
+            app.run("tools.setColors", json!({"foreground": "#f0c020"})).expect("colours");
+            app.run("tools.setBrush", json!({"brush": {"size": 600, "hardness": 0.0, "flow": 0.6, "pressureSize": false, "smoothing": {"amount": 0.0}}})).expect("brush");
+            app.run("prefs.set", json!({"path": "performance.largeBrushGpuPreview", "value": on})).expect("pref");
+            app.sync_views();
+        }
+        control(&mut h, "ui.set", json!({"tool": "brush", "zoom": 0.5, "center": [800, 500]}));
+        if !h.state().perf.gpu {
+            eprintln!("note: no GPU canvas; nothing to compare");
+            return;
+        }
+        let canvas = |h: &mut Harness| {
+            h.run_steps(3);
+            let r = h.state().last_canvas_rect.shrink(4.0);
+            let img = h.render().expect("render");
+            let mut px = Vec::new();
+            for y in r.top() as u32..(r.bottom() as u32).min(img.height()) {
+                for x in r.left() as u32..(r.right() as u32).min(img.width()) {
+                    px.push(img.get_pixel(x, y).0);
+                }
+            }
+            px
+        };
+        let before = canvas(&mut h);
+        let mut uploads = 0;
+        control(&mut h, "ui.pointer", json!({"events": [{"kind": "down", "x": 300, "y": 500}]}));
+        uploads = uploads.max(h.state().perf.gpu_uploads);
+        let mut last = (300.0, 500.0);
+        for i in 1..=10 {
+            let t = f64::from(i) / 10.0;
+            last = (300.0 + 1000.0 * t, 500.0 + 250.0 * (t * 5.0).sin());
+            control(&mut h, "ui.pointer", json!({"events": [{"kind": "move", "x": last.0, "y": last.1}]}));
+            uploads = uploads.max(h.state().perf.gpu_uploads);
+        }
+        let held = |h: &mut Harness| {
+            control(h, "ui.pointer", json!({"events": [{"kind": "move", "x": last.0, "y": last.1}]}));
+            canvas(h)
+        };
+        let drawing = settled(&mut h, held);
+        uploads = uploads.max(h.state().perf.gpu_uploads);
+        control(&mut h, "ui.pointer", json!({"events": [{"kind": "up", "x": last.0, "y": last.1}]}));
+        let done = canvas(&mut h);
+        assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
+        assert!(max_diff(&before, &drawing) > 100, "on={on}: the stroke shows while drawing");
+        let d = max_diff(&drawing, &done);
+        if on {
+            assert_eq!(uploads, 0, "the GPU's preview sent layer tiles");
+            assert!(d <= 3, "the canvas changed by {d}/255 on release");
+        } else {
+            assert!(uploads > 0, "the CPU's preview sends the tiles it changes");
+            assert!(d <= 1, "the canvas changed by {d}/255 on release");
+        }
+    }
+}

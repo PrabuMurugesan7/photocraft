@@ -229,6 +229,7 @@ fn label_override(key: &str) -> Option<&'static str> {
         "pcraftFullComposite" => "Save Full-Size Composite in .pcraft Files",
         "generatorEnabled" => "Enable Generator",
         "lowLatencyDrawing" => "Low-Latency Drawing (vsync off, applies at next launch)",
+        "largeBrushGpuPreview" => "Preview Large Brush Strokes on the GPU",
         "sizeLimitMb" => "Scratch Size Limit (MB, 0 = No Limit)",
         "gpuMemoryMb" => "GPU Memory (MB, 0 = Automatic)",
         _ => return None,

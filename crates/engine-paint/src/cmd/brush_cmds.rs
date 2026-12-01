@@ -684,9 +684,24 @@ pub struct LiveStroke {
     points: Vec<StrokePoint>,
     /// The document and revision the stroke started on.
     base: (photocraft_doc::DocId, u64),
+    /// What a canvas needs to paint the stroke's preview itself (see [`LiveStroke::gpu_preview`]).
+    gpu: Option<GpuPreview>,
 }
 
 pub use photocraft_engine_core::LiveCommit;
+
+/// A live stroke a canvas can preview by painting its dabs itself (the GPU canvas, for very large
+/// brushes): the stroke paints a layer's own pixels with a computed round tip, in Normal mode or
+/// erasing, with nothing that changes per pixel (no selection, Lock Transparency, symmetry,
+/// colour-channel restriction, colour table or CMYK inks). The stream's dabs are the ones
+/// [`LiveStroke::push`] renders, so the commit gives what the preview showed.
+#[derive(Clone, Debug)]
+pub struct GpuPreview {
+    pub layer: photocraft_doc::LayerId,
+    /// Positioned after the points the stroke began with, whose dabs are `first`.
+    pub stream: photocraft_paint::DabStream,
+    pub first: Vec<photocraft_paint::RoundDab>,
+}
 
 impl LiveStroke {
     /// Start from `paint.stroke` params; their `points` are rendered.
@@ -730,6 +745,19 @@ impl LiveStroke {
             (0..symmetry.as_ref().map_or(0, |s| s.mirror_count())).map(|_| StrokeRenderer::new(&brush, Some(surf.format()), zoom).with_clip(clip)).collect();
         let mirror_distinct = vec![false; mirrors.len()];
         let pre = surf.clone();
+        let colors = crate::color_channels::target(s, p)?;
+        let cmyk = doc_cmyk_space(s);
+        let plain = sel.is_none()
+            && !lock
+            && symmetry.is_none()
+            && colors.is_none()
+            && table.is_none()
+            && cmyk.is_none()
+            && crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels;
+        let gpu = layer
+            .filter(|_| plain)
+            .and_then(|layer| photocraft_paint::DabStream::new(&brush, zoom, Some(clip)).map(|stream| (layer, stream)))
+            .and_then(|(layer, mut stream)| Some(GpuPreview { layer, first: stream.push(&pts)?, stream }));
         let mut live = Self {
             doc: std::sync::Arc::new(doc),
             seed,
@@ -740,15 +768,16 @@ impl LiveStroke {
             mirror_distinct,
             union_live: None,
             pre,
-            colors: crate::color_channels::target(s, p)?,
+            colors,
             sel,
             lock,
             layer,
             params: p.clone(),
             tail: Rect::EMPTY,
-            cmyk: doc_cmyk_space(s),
+            cmyk,
             points: Vec::new(),
             base,
+            gpu,
         };
         live.push(&pts)?;
         Ok(live)
@@ -768,6 +797,12 @@ impl LiveStroke {
             surface: surf.clone(),
             bounds,
         })
+    }
+
+    /// The stroke as a canvas may preview it by painting its dabs itself, taken once (`None` when
+    /// it doesn't qualify; see [`GpuPreview`]).
+    pub fn gpu_preview(&mut self) -> Option<GpuPreview> {
+        self.gpu.take()
     }
 
     /// Everything the stroke has touched so far.

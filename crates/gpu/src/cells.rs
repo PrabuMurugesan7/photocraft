@@ -65,13 +65,18 @@ impl Compositor {
                 continue;
             }
             let (ta, ma) = fr.areas.get(i).copied().unwrap_or((Rect::EMPTY, Rect::EMPTY));
-            let tex =
-                p.tex.as_ref().and_then(|t| self.sync(device, queue, encoder, doc, (t.layer, t.role, cell), t.surface.get(), ta.intersect(&cr), stats)).map(
-                    |(k, r)| {
-                        keys.push(k);
-                        (keys.len() - 1, r)
-                    },
-                );
+            let tex = p
+                .tex
+                .as_ref()
+                .and_then(|t| match self.stroke_page(doc, t.layer, t.role, cell) {
+                    // A live GPU stroke paints this page: its texture, and no upload.
+                    Some(s) => Some(((t.layer, t.role, cell), [s.region.x0, s.region.y0, s.region.width() as i32, s.region.height() as i32])),
+                    None => self.sync(device, queue, encoder, doc, (t.layer, t.role, cell), t.surface.get(), ta.intersect(&cr), stats),
+                })
+                .map(|(k, r)| {
+                    keys.push(k);
+                    (keys.len() - 1, r)
+                });
             let mask = p
                 .mask
                 .as_ref()
@@ -183,7 +188,14 @@ impl Compositor {
 
         // Per-pass texture bind groups (chunk-independent: pool slots are reused per chunk).
         let dummy = &self.kit.dummy;
-        let resident_views: Vec<&wgpu::TextureView> = bound.keys.iter().map(|k| self.residents.get(k).map_or(dummy, |r| &r.view)).collect();
+        let resident_views: Vec<&wgpu::TextureView> = bound
+            .keys
+            .iter()
+            .map(|k| match self.stroke_page(doc, k.0, k.1, k.2) {
+                Some(s) => &s.out.view,
+                None => self.residents.get(k).map_or(dummy, |r| &r.view),
+            })
+            .collect();
         let mut bg1 = Vec::with_capacity(plan.passes.len());
         for (i, p) in plan.passes.iter().enumerate() {
             if i < first_pass || p.kernel.entry().is_none() {
@@ -335,7 +347,7 @@ impl Compositor {
     /// Upload changed tiles of `surface` within `region` (its tile area inside one page cell);
     /// returns the resident key and its region (x, y, w, h).
     #[allow(clippy::too_many_arguments)]
-    fn sync(
+    pub(crate) fn sync(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

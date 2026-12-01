@@ -172,6 +172,8 @@ impl Compositor {
             cmyk: 0,
             health: None,
             timer: None,
+            stroke: None,
+            stroke_kit: None,
         }
         .with_texture_limit(device_max)
     }
