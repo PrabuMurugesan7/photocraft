@@ -845,6 +845,7 @@ pub fn apply_liquify(src: &Surface, field: &LiquifyField) -> Surface {
     let fmt = src.format();
     let n = fmt.channels();
     let alpha = fmt.alpha;
+    let float = fmt.sample == photocraft_color::SampleType::F32;
     let b = field.bounds;
     let mut out = src.clone();
     if field.is_identity() || b.is_empty() {
@@ -904,6 +905,15 @@ pub fn apply_liquify(src: &Surface, field: &LiquifyField) -> Surface {
             return None;
         }
         let mut px = src.read_region(foot);
+        // Colour is clamped to 0..1, widened on a float surface to the footprint's own range: scene-linear highlights
+        // and wide-gamut negatives move with the warp, and an in-range image gains no bicubic overshoot past 0..1.
+        let (lo, hi) = if float {
+            let colours = if alpha { n - 1 } else { n };
+            px.chunks_exact(n).flat_map(|p| p[..colours].iter().copied()).filter(|v| v.is_finite()).fold((0.0f32, 1.0f32), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        } else {
+            (0.0, 1.0)
+        };
+        let (lo, hi) = (f64::from(lo), f64::from(hi));
         if alpha {
             for p in px.chunks_exact_mut(n) {
                 let al = p[n - 1];
@@ -942,15 +952,16 @@ pub fn apply_liquify(src: &Surface, field: &LiquifyField) -> Surface {
                     }
                 }
                 let o = (y * w + x) * n;
+                // Alpha is coverage and stays in 0..1 at every depth; colour keeps the footprint's range.
                 if alpha {
                     let al = acc[n - 1].clamp(0.0, 1.0);
                     outp[o + n - 1] = al as f32;
                     for c in 0..n - 1 {
-                        outp[o + c] = if al > 0.0 { (acc[c] / al).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                        outp[o + c] = if al > 0.0 { (acc[c] / al).clamp(lo, hi) as f32 } else { 0.0 };
                     }
                 } else {
                     for c in 0..n {
-                        outp[o + c] = acc[c].clamp(0.0, 1.0) as f32;
+                        outp[o + c] = acc[c].clamp(lo, hi) as f32;
                     }
                 }
             }

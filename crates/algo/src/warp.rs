@@ -292,6 +292,31 @@ fn mapped_lengths(src_rect: Rect, f: &(dyn Fn(f64, f64) -> (f64, f64) + Sync)) -
 /// each triangle samples `src` (restricted to `src_rect`) through the barycentric
 /// interpolation of its source positions. Later triangles in `tris` draw over earlier ones (the
 /// order is the depth order). Output has `src`'s format with alpha added.
+/// The range a resample of `src`'s colour may cover: 0..1 at the integer depths, and on a float surface 0..1 widened
+/// to the lowest and highest colour value in `rect`, so highlights and wide-gamut negatives survive while an
+/// in-range image gains no overshoot. Reads `rect` a band of rows at a time.
+pub(crate) fn colour_range(src: &Surface, rect: Rect) -> (f64, f64) {
+    let fmt = src.format();
+    if fmt.sample != photocraft_color::SampleType::F32 || rect.is_empty() {
+        return (0.0, 1.0);
+    }
+    let n = fmt.channels();
+    let colours = if fmt.alpha { n - 1 } else { n };
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    let mut y = rect.y0;
+    while y < rect.y1 {
+        let band = Rect::new(rect.x0, y, rect.x1, (y + 64).min(rect.y1));
+        for px in src.read_region(band).chunks_exact(n) {
+            for &v in px.iter().take(colours).filter(|v| v.is_finite()) {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        y = band.y1;
+    }
+    (f64::from(lo), f64::from(hi))
+}
+
 pub fn warp_triangles(src: &Surface, src_rect: Rect, verts: &[([f64; 2], [f64; 2])], tris: &[[usize; 3]], interp: Interp) -> Surface {
     triangles(src, src_rect, verts, tris, (interp, Outline::Antialiased), &Interrupt::NONE, None)
 }
@@ -458,6 +483,10 @@ fn triangles(
         converted = src.convert(fmt);
         &converted
     };
+    // A float surface holds scene-linear values: a warp moves pixels and keeps highlights above 1.0 and
+    // wide-gamut negatives, bounded by the source's own range so the bicubic kernel's ringing at an edge
+    // adds none past 0..1 that the source does not reach.
+    let (lo, hi) = colour_range(src, src_rect);
     let mut out = Surface::new(fmt);
     if src_rect.is_empty() || tris.is_empty() {
         return out;
@@ -876,7 +905,7 @@ fn triangles(
             let b = o * n;
             for c in 0..a {
                 // The unclamped alpha, so a bicubic overshoot past 1 doesn't lighten the colour (#6203).
-                outp[b + c] = (acc[c] / acc[a]).clamp(0.0, 1.0) as f32;
+                outp[b + c] = (acc[c] / acc[a]).clamp(lo, hi) as f32;
             }
             outp[b + a] = al as f32;
         }
