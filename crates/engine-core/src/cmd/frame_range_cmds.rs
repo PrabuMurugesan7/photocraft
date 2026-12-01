@@ -210,7 +210,7 @@ macro_rules! spec {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    let layer = r#"{layer?:id|name (default: the active layer)} → {layer, range:{start,end}|null, visible}"#;
+    let layer = r#"{"layer":id? (a layer id or name; default: the active layer)} → {layer, range:{start,end}|null, visible}"#;
     vec![
         spec!(
             "layer.frameRange.newLayerForFrame",
@@ -226,7 +226,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "layer.frameRange.split",
             "Split at Playhead",
             MENU,
-            r#"{layer?:id|name} → {layers:[before, after]} (the copy from the playhead on is made active)"#,
+            r#"{"layer":id? (a layer id or name; default: the active layer)} → {layers:[before, after]} (the copy from the playhead on is made active)"#,
             has_layer,
             split
         ),
@@ -235,7 +235,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "layer.frameRange.set",
             "Set Frame Range",
             &[],
-            r#"{layer?:id|name, start:frame (0-based), end:frame (exclusive, at most the timeline's length)} → {layer, range:{start,end}, visible}"#,
+            r#"{"layer":id? (a layer id or name; default: the active layer),"start":uint (the first frame, 0-based),"end":uint (the frame after the last, at most the timeline's length)} → {layer, range:{start,end}, visible}"#,
             has_layer,
             set
         ),
