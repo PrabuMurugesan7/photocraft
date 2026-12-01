@@ -489,6 +489,7 @@ file.scripts.loadFilesIntoStack
 file.scripts.flattenAllLayerEffects
 file.scripts.flattenAllMasks
 file.export.layersToFiles
+file.export.layersToExr
 file.export.colorLookupTables
 view.newGuideLayout
 view.newGuidesFromShape

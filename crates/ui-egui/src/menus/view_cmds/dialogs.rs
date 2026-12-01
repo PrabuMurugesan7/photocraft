@@ -19,12 +19,13 @@ pub(crate) use artboard_name_options::strip as strip_artboard_name_options;
 
 /// The command ids whose dialog is a hosted parameter form built by [`params_for`] (Open EXR Parts included).
 /// The dialogs area's `PARAM_FAMILIES` row owns exactly these.
-const FORM_COMMANDS: [&str; 20] = [
+const FORM_COMMANDS: [&str; 21] = [
     "file.openExrParts",
     "layer.videoLayers.interpretFootage",
     "file.automate.fitImage",
     "file.automate.conditionalModeChange",
     "file.export.layersToFiles",
+    "file.export.layersToExr",
     "file.export.layerCompsToFiles",
     "file.export.artboardsToFiles",
     "file.export.artboardsToPdf",
@@ -315,6 +316,22 @@ pub(super) fn params_for(app: &mut PhotocraftApp, id: &str) -> Option<(Vec<Param
                 // Shown for every file type (#13973).
                 Param::new("iccProfile", tl!("Include ICC Profile"), ParamKind::bool(true)),
                 Param::new("trim", tl!("Trim Layers"), ParamKind::bool(false)),
+            ])
+        }
+        "file.export.layersToExr" => {
+            let (_, _, name) = doc?;
+            plain(vec![
+                Param::new("path", tl!("File"), ParamKind::text(format!("{dir}/{}.exr", stem(&name)))),
+                Param::new("visibleOnly", tl!("Visible Layers Only"), ParamKind::bool(true)),
+                choice("groups", tl!("Groups"), opts(&[("layers", tl!("Each Layer in Its Own Part")), ("merge", tl!("Each Group as One Part"))]), "layers"),
+                Param::new("merged", tl!("Add Merged Image"), ParamKind::bool(true)),
+                Param::new("halfFloat", tl!("16-bit Half Float"), ParamKind::bool(false)),
+                choice(
+                    "compression",
+                    tl!("Compression"),
+                    opts(&[("zip16", tl!("ZIP (16 Lines)")), ("zip1", tl!("ZIP (1 Line)")), ("piz", tl!("PIZ")), ("rle", tl!("RLE")), ("none", tl!("None"))]),
+                    "zip16",
+                ),
             ])
         }
         "file.export.layerCompsToFiles" => {

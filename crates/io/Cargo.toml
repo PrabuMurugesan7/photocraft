@@ -31,6 +31,8 @@ photocraft-algo = { workspace = true }
 craft-psd = { workspace = true }
 craft = { workspace = true, features = ["imaging"] }
 photocraft-codecs = { workspace = true }
+# Layered OpenEXR export (`exr_layers`): the multi-part writer. The same version and features engine-core uses.
+exr = { version = "1.73", default-features = false }
 photocraft-formats = { workspace = true }
 photocraft-raw = { workspace = true }
 craft-affinity = { workspace = true }

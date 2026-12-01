@@ -30,3 +30,7 @@ PhotoCraft's own names for cloning from another frame of a video timeline (Windo
 
 - **Frame Offset**: frames from the painted frame to the one a stroke samples; −1 clones from the previous frame (`cloneSource.set` `frameOffset`).
 - **Hold Source Frame**: always sample the frame the source was set on (`holdFrame`).
+
+## Layered OpenEXR export
+
+- **Layers to OpenEXR…**: File › Export › Layers to OpenEXR… (`file.export.layersToExr`), every layer of an RGB document as one part of a multi-part OpenEXR file, with an optional first part named **Merged** holding the whole document. OpenEXR is the format's own name.

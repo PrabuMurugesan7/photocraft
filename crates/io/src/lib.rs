@@ -48,6 +48,7 @@ pub mod effects_map;
 pub mod export_estimate;
 #[cfg(any(unix, windows))]
 mod exr_native;
+pub mod exr_layers;
 pub mod exr_parts;
 mod flat;
 pub mod gradient_bake;

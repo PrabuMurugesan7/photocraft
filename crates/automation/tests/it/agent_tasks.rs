@@ -450,3 +450,26 @@ async fn agent_completes_ten_more_scripted_tasks() {
     shutdown(c, server).await;
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Layers to OpenEXR through MCP writes its file beneath the write root and refuses a path that leaves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_exports_layers_to_openexr_inside_the_write_root() {
+    let dir = tmp("layers-exr");
+    let (c, server) = connect(&dir).await;
+    tool(&c, "doc_new", json!({"width": 32, "height": 24, "background": "white"})).await;
+    run(&c, "layer.new.layer", json!({})).await;
+    let r = run(&c, "file.export.layersToExr", json!({"path": "plate.exr"})).await;
+    let r = r.get("result").cloned().unwrap_or(r);
+    assert!(r["parts"].as_array().is_some_and(|p| !p.is_empty()), "the result lists the parts: {r}");
+    assert!(std::fs::metadata(dir.join("plate.exr")).is_ok_and(|m| m.len() > 0), "the file is beneath the write root");
+
+    let mut p = CallToolRequestParams::new("command_run");
+    if let Value::Object(m) = json!({"id": "file.export.layersToExr", "params": {"path": "../escaped.exr"}}) {
+        p = p.with_arguments(m);
+    }
+    let refused = c.call_tool(p).await.expect("call_tool transport");
+    assert_eq!(refused.is_error, Some(true), "a path outside the write root is refused: {}", text(&refused));
+    assert!(dir.parent().is_none_or(|parent| !parent.join("escaped.exr").exists()), "nothing was written outside");
+    shutdown(c, server).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

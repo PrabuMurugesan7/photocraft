@@ -246,6 +246,7 @@ fn wraps(id: &str) -> bool {
             | "file.automate.mergeToHdrPro"
             | "file.automate.lensCorrection"
             | "file.export.layersToFiles"
+            | "file.export.layersToExr"
             | "file.export.layerCompsToFiles"
             | "file.export.artboardsToFiles"
             | "file.export.artboardsToPdf"

@@ -22,6 +22,7 @@ use crate::{EngineError, Result, Session};
 
 mod batch_run;
 mod export;
+mod exr_layers;
 mod info;
 mod open;
 mod open_as_smart_object;
@@ -42,6 +43,8 @@ pub use batch_run::{BatchInput, OutputClaims, encode_batch_error_log, list_image
 #[cfg(test)]
 pub(crate) use batch_run::{MAX_SUBFOLDER_DEPTH, list_files_tree};
 pub(crate) use batch_run::{batch_action, batch_inputs, batch_keeps_step, batch_save_point, process_files};
+pub use exr_layers::{ExrExport, LAYERS_TO_EXR, NotCarried, layers_to_exr_bytes};
+use exr_layers::layers_to_exr;
 pub use export::{LayerExportReport, SkippedExportLayer, bake_cube, export_layers_report_with, export_layers_with, layers_to_files_needs_more_layers};
 use export::{color_lookup_tables, layers_to_files, push_unique};
 use info::file_info;
@@ -437,6 +440,15 @@ pub fn specs() -> Vec<CommandSpec> {
             r##"{"dir":folder,"format":"png|jpg|psd|tiff|…"="png","prefix":str=document name,"visibleOnly":bool=true,"trim":bool=false,"iccProfile":bool? (Include ICC Profile: false, no profile in any file; true, the document's profile, or its mode's working profile when it has none, PSD included, and none in a CMYK document's PNG; unset, as before),"quality":0..12?,"jpegFormat":"baseline|optimized|progressive"?,"tiffLayers":bool=false,"tiffCompression":"none|lzw|zip"?,"tiffTransparency":bool?,"tiffPyramid":bool=false,"tgaBits":24|32?,"dpxBits":8|10|12|16? (DPX: bits per sample; unset, 8 for an 8-bit document, else 16),"ddsCompression":"none|bc1|bc2|bc3"="none" (DDS: uncompressed, or block compression; BC1 keeps alpha on or off),"ddsMipmaps":bool=false (DDS: also write the full mip chain),"maximizeCompatibility":bool? (PSD/PSB: write the real merged image; unset, Preferences > File Handling > Maximize PSD and PSB File Compatibility),"pdfSpotPlates":bool=true (PDF: spot channels as overprinting Separation plates after the image; a Multichannel document as plates alone, so false refuses it)} → {files}"##,
             native_doc,
             layers_to_files
+        ),
+        spec!(
+            "file.export.layersToExr",
+            "Layers to OpenEXR…",
+            &["File", "Export"],
+            None,
+            r##"{"path":str (.exr),"visibleOnly":bool=true (hidden layers are skipped),"groups":"layers|merge"="layers" (layers: each layer in a group is its own part, named group/layer; merge: each top-level group is one part),"merged":bool=true (a first part named Merged holding the whole document),"halfFloat":bool=false (16-bit half floats instead of 32-bit),"straightAlpha":bool=false (colour not premultiplied by alpha; OpenEXR expects premultiplied),"compression":"none|rle|zip1|zip16|piz"="zip16"} → {path, parts, skipped, notCarried, warnings} (an RGB document; each layer is rendered alone inside its groups over the whole canvas, in linear sRGB; blend modes other than Normal and clipping masks are listed in notCarried)"##,
+            native_doc,
+            layers_to_exr
         ),
         spec!(
             "file.export.colorLookupTables",

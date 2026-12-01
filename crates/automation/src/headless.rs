@@ -601,6 +601,9 @@ impl Headless {
             if id == "file.export.renderVideo" {
                 return self.render_video(params, |_, _| true).map(Admitted::Done);
             }
+            if id == photocraft_engine::file_cmds::LAYERS_TO_EXR {
+                return self.layers_to_exr(&params).map(Admitted::Done);
+            }
             authorize_engine_command(id, &params)?;
         }
         // Background jobs that finished since the last request (or batch step) are applied first.
@@ -626,6 +629,21 @@ impl Headless {
 }
 
 impl Headless {
+    /// A direct automation Layers to OpenEXR writes its one file through the launch-time write capability, at a
+    /// `path` beneath the write root.
+    pub(crate) fn layers_to_exr(&mut self, params: &Value) -> Result<Value, AutomationError> {
+        self.sync_jobs();
+        let Filesystem::Workspace(workspace) = &self.filesystem else {
+            return Err(AutomationError::BadRequest("automation filesystem access is not granted: write authority is absent".into()));
+        };
+        let path = params.get("path").and_then(Value::as_str).ok_or_else(|| AutomationError::BadRequest("layersToExr needs `path`".into()))?;
+        let export = photocraft_engine::file_cmds::layers_to_exr_bytes(&self.session, params)?;
+        workspace.write(path, &export.bytes)?;
+        let mut report = export.report();
+        report["path"] = json!(path);
+        Ok(report)
+    }
+
     /// A direct automation Render Video uses only the launch-time write capability. Nested
     /// engine actions still reject this filesystem command until they can carry capabilities.
     pub(crate) fn render_video(&mut self, params: Value, progress: impl FnMut(usize, usize) -> bool) -> Result<Value, AutomationError> {
