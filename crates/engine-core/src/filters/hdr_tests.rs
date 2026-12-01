@@ -30,7 +30,7 @@ fn range_after(id: &str, params: serde_json::Value) -> (f32, f32) {
     s.execute(id, params).unwrap();
     let st = s.active().unwrap();
     let px = st.doc.layer(st.active_layer.unwrap()).unwrap().surface().unwrap().read_region(photocraft_geom::Rect::new(0, 0, W, H));
-    px.chunks_exact(4).flat_map(|p| p[..3].to_vec()).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+    px.as_chunks::<4>().0.iter().flat_map(|p| p[..3].to_vec()).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
 }
 
 #[test]
