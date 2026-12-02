@@ -16,6 +16,15 @@ Review menu and dialog layout in the supported interfaces, run the engine/UI tes
 
 The catalog cleanup removes 136 dormant rows for branded composer labels, PDF presets, old Photoshop defaults and the unused raw-opening label. No active non-localization call sites use those keys. Current PhotoCraft defaults and required compatibility descriptions remain intact. Regression guards cover production Rust display literals and catalog keys; explicit exceptions document interchange descriptions and identifiers.
 
+## View transform
+
+PhotoCraft's own names for showing a scene-linear document through a filmic display rendering (View › View Transform; `view.viewTransform.*`):
+
+- **View Transform**: the submenu. "View transform" is the descriptive term several unrelated colour tools use for this.
+- **SDR Video (sRGB Display)**, **SDR Video (Rec.709 Display)**, **SDR Video (P3-D65 Display)**: the renderings, named by the display standard they target (interchange names, rule 3 of the naming standard).
+
+The rendering is the ACES 2.0 Output Transform. "ACES" is the Academy's name for its system, so it stays out of the labels; help text and docs may say factually that these are the ACES 2.0 output transforms. Checked 2026-12-02 against the naming standard's list only; no register search was run, so the labels avoid the name instead.
+
 ## Video timeline paint layers
 
 PhotoCraft's own names for showing a layer on some frames of the video timeline only:

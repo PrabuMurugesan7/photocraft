@@ -48,6 +48,7 @@ pub mod prefs;
 pub mod preset_store;
 pub mod presets;
 pub mod proof_sim;
+pub mod view_transform;
 mod scratch;
 pub mod select_mask_edits;
 pub mod shell_commands;

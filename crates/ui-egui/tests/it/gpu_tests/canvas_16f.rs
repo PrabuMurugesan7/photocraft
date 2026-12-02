@@ -292,6 +292,35 @@ fn thirty_two_bit_preview_exposes_values_above_one() {
     assert!((got - want).abs() <= 3.0, "shown {got}, want {want:.1} (clipped {clipped:.1})");
 }
 
+/// View › View Transform renders values above white on the GPU canvas instead of clipping them:
+/// without it 1.0 and 2.0 both show as white; with it both show below white, 2.0 brighter. (The
+/// document is sRGB, so its 32-bit values are sRGB-encoded: 2.0 is about five times white. The
+/// rendering only reaches the display's peak near 128 times white.)
+#[test]
+fn a_view_transform_rolls_off_values_above_one() {
+    let _gpu = gpu_lock();
+    let flat = |v: f32| {
+        let mut d = Document::new("hdr", Size::new(512, 512), ColorMode::Rgb, SampleType::F32);
+        let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, true));
+        s.fill_rect(Rect::new(0, 0, 512, 512), &[v, v, v, 1.0]);
+        d.layers.push(Layer::new("bright", LayerContent::Raster(s)));
+        d
+    };
+    let view = [("view.viewTransform.srgb", json!({}))];
+    let Some(shown) = screens(vec![
+        (flat(2.0), &[], "photocraft-view-transform-off.png"),
+        (flat(1.0), &view, "photocraft-view-transform-white.png"),
+        (flat(2.0), &view, "photocraft-view-transform-over.png"),
+    ]) else {
+        return;
+    };
+    let at = |i: usize| shown[i].green(shown[i].w * 2 / 5, shown[i].h / 2);
+    let (off, white, over) = (at(0), at(1), at(2));
+    eprintln!("off {off}, white {white}, over white {over}");
+    assert!(off >= 254, "without a view transform 2.0 clips to white: {off}");
+    assert!(white < over && over < 250, "the rendering rolls highlights off: 1.0 → {white}, 2.0 → {over}");
+}
+
 /// A 16-bit canvas whose float textures don't fit the canvas budget (a small graphics card,
 /// #4536) stays on the GPU as `Rgba8Unorm` instead of falling back to the CPU canvas.
 #[test]

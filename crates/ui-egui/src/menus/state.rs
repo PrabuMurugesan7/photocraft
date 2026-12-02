@@ -182,6 +182,10 @@ pub(super) fn checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
     if id == "edit.transform.warp" {
         return Some(crate::transform_tool::warps_active_layer(app));
     }
+    if let Some(v) = id.strip_prefix("view.viewTransform.").and_then(photocraft_engine::view_transform::ViewTransform::from_id) {
+        let Some(d) = app.session.active() else { return Some(false) };
+        return Some(app.session.color().view.get(&d.doc.id).copied().unwrap_or_default() == v);
+    }
     if id == "view.proofColors" || id == "view.gamutWarning" {
         let Some(d) = app.session.active() else { return Some(false) };
         let pv = app.session.color().proof(d.doc.id);

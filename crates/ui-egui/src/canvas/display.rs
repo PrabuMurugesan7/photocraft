@@ -246,11 +246,13 @@ fn memo_display(
 
 /// Lattice size of the canvas display LUT (colour management, Proof Colors, Gamut Warning).
 const DISPLAY_LUT: usize = 33;
+/// Lattice size of the View › View Transform LUT: its shaper spans 24 stops.
+const VIEW_LUT: usize = 65;
 
 /// Keep the GPU display LUT under `key` (the document's texture or a preview of it) in step with
 /// `doc`'s colour management: document → monitor profile and View › Proof Colors / Gamut
 /// Warning (the 32-bit preview is applied by the canvas shader, see [`hdr_preview`]). Returns the canvas `display` mode (0 none — the identity, e.g. sRGB on
-/// an sRGB monitor —, 1 LUT, 2 LUT + gamut warning, 3 matrix/shaper).
+/// an sRGB monitor —, 1 LUT, 2 LUT + gamut warning, 3 matrix/shaper, 4 View › View Transform).
 pub(super) fn sync_display_lut(app: &mut PhotocraftApp, doc: &photocraft_doc::Document, key: u64, display: Option<u32>) -> u8 {
     let Some(gpu) = app.gpu.clone() else { return 0 };
     let output = display.unwrap_or(0);
@@ -260,6 +262,19 @@ pub(super) fn sync_display_lut(app: &mut PhotocraftApp, doc: &photocraft_doc::Do
         && s == sig
     {
         return mode;
+    }
+    // View › View Transform: its own LUT over a log2 shaper of linear canvas values.
+    match app.session.color().gpu_canvas_view_lut_for(doc, VIEW_LUT, display) {
+        Ok(Some(bytes)) => {
+            gpu.set_display_lut(key, output, VIEW_LUT as u32, Some(&bytes));
+            gpu.cache_display_lut_signature(key, output, sig, 4);
+            return 4;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            let template = "View transform: {error}";
+            app.ui.status = crate::i18n::fmt(tl!(template), &[("error", &e.to_string())]);
+        }
     }
     // Keep the curve/matrix/curve stages separate: interpolating a finished display
     // transform on a 33³ lattice crushes shadows when the monitor curve is steep near zero.

@@ -416,6 +416,8 @@ pub struct ColorState {
     pub(crate) display: crate::display_color::DisplayCaches,
     /// View › 32-bit Preview Options per document.
     pub hdr: HashMap<DocId, crate::proof_sim::HdrPreview>,
+    /// View › View Transform per document.
+    pub view: HashMap<DocId, crate::view_transform::ViewTransform>,
 }
 
 impl ColorState {
@@ -666,6 +668,18 @@ impl ColorState {
         if crate::proof_sim::hdr_active(self, doc) { self.hdr.get(&doc.id).copied() } else { None }
     }
 
+    /// The 32-bit preview's exposure in stops for `doc` (0 when it doesn't apply).
+    pub fn hdr_exposure(&self, doc: &Document) -> f32 {
+        self.hdr_preview(doc).map_or(0.0, |h| h.exposure)
+    }
+
+    /// View › View Transform for the GPU canvas: an RGBA8 `size`³ LUT over the log2 shaper of
+    /// linear canvas values ([`crate::view_transform::shaper_encode`]), or `None` when no view
+    /// transform shows `doc`. The canvas shader applies the 32-bit preview's exposure before it.
+    pub fn gpu_canvas_view_lut_for(&self, doc: &Document, size: usize, display: Option<u32>) -> Result<Option<Vec<u8>>> {
+        Ok(crate::view_transform::view_lut(self, doc, size, display, true)?.map(|l| l.to_rgba8()))
+    }
+
     /// What the canvas should do for `doc`: `None` when the canvas values go to the screen
     /// unchanged (the document's display profile matches the monitor and neither Proof Colors,
     /// Gamut Warning nor a 32-bit preview is on), else an RGBA8 display LUT (`size`³, red fastest)
@@ -706,6 +720,13 @@ impl ColorState {
         let size = size.max(2);
         let pv = self.proof(doc.id);
         let display = self.canvas_display_for(doc, on)?;
+        if !hdr && crate::view_transform::active(self, doc) != crate::view_transform::ViewTransform::None {
+            // The GPU canvas samples the view transform's own LUT (`gpu_canvas_view_lut_for`).
+            return Ok(None);
+        }
+        if let Some(lut) = crate::view_transform::view_lut(self, doc, size, on, false)? {
+            return Ok(Some(lut.to_rgba8()));
+        }
         if !(pv.enabled || pv.gamut_warning || hdr && crate::proof_sim::hdr_active(self, doc)) {
             return display.transform.as_ref().map(|t| Lut3d::from_transform(t, size).map(|l| l.to_rgba8()).map_err(cms_err)).transpose();
         }

@@ -457,7 +457,8 @@ impl ColorState {
         });
         let hdr =
             crate::proof_sim::hdr_active(self, doc).then(|| self.hdr.get(&doc.id).map(|h| (h.highlight_compression, h.exposure.to_bits(), h.gamma.to_bits())));
-        hash_of((cm, proof, hdr))
+        let view = crate::view_transform::active(self, doc);
+        hash_of((cm, proof, hdr, view))
     }
 }
 

@@ -3,13 +3,17 @@ struct View {
     a: vec4<f32>, // screen_w, screen_h, scale (device px per doc px), pixels_per_point
     b: vec4<f32>, // doc origin x, y (device px), doc w, h (doc px)
     c: vec4<f32>, // filter mode, lod, exact doc origin - snapped origin x, y (device px)
-    d: vec4<f32>, // unused, unused, display (0 none, 1 LUT, 2 LUT + gamut, 3 matrix/shaper), output linear
+    d: vec4<f32>, // unused, unused, display (0 none, 1 LUT, 2 LUT + gamut, 3 matrix/shaper, 4 view transform LUT), output linear
     e: vec4<f32>, // unused rgb, gamut warning opacity
     f: vec4<f32>, // unused rgb, 32-bit preview gain (2^exposure; 0 = off)
     g: vec4<f32>, // gamut warning rgb, 32-bit preview 1 / gamma
     h: vec4<f32>, // cos, sin, center_doc_x, center_doc_y
 };
-struct Tile { r: vec4<f32>, core: vec4<f32> }; // x, y, w, h in doc px; drawn x0, y0, x1, y1
+struct Tile { r: vec4<f32>, core: vec4<f32> };
+// The view transform LUT's shaper (`photocraft_engine::view_transform::shaper_encode`): log2 of
+// the linear value from 2^-14 over 24 stops.
+const VIEW_SHAPER_MIN: f32 = 0.00006103515625;
+const VIEW_SHAPER_RANGE: f32 = 24.0; // x, y, w, h in doc px; drawn x0, y0, x1, y1
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var samp: sampler;
@@ -135,7 +139,17 @@ fn fs_tile(in: VOut) -> @location(0) vec4<f32> {
         let f = clamp((tt - i - 0.5) * (scale / per) + 0.5, vec2(0.0), vec2(1.0));
         col = textureSampleLevel(tex, samp, (i + 0.5 + f) / texels, 0.0);
     }
-    if (view.f.w > 0.0 && col.a > 0.0) {
+    if (view.d.z > 3.5 && col.a > 0.0) {
+        // View › View Transform: the linear value (exposed by the 32-bit preview's gain) through
+        // a log2 shaper into the rendering's 3D LUT. A float canvas keeps values above 1.0, so
+        // highlights roll off in the rendering instead of clipping here.
+        let gain = select(1.0, view.f.w, view.f.w > 0.0);
+        let lin = srgb_to_linear(max(col.rgb / col.a, vec3(0.0))) * gain;
+        let s = clamp((log2(max(lin, vec3(VIEW_SHAPER_MIN))) - log2(VIEW_SHAPER_MIN)) / VIEW_SHAPER_RANGE, vec3(0.0), vec3(1.0));
+        let n = f32(textureDimensions(lut).x);
+        let shown = textureSampleLevel(lut, samp, (s * (n - 1.0) + 0.5) / n, 0.0).rgb;
+        col = vec4(shown * col.a, col.a);
+    } else if (view.f.w > 0.0 && col.a > 0.0) {
         // View › 32-bit Preview Options: exposure and gamma in linear light on the sRGB-encoded
         // texture value, before the display LUT. A float canvas keeps values above 1.0, so they
         // are brought into range by the exposure instead of clipped.
@@ -143,7 +157,7 @@ fn fs_tile(in: VOut) -> @location(0) vec4<f32> {
         let v = linear_to_srgb(min(pow(max(lin, vec3(1e-12)), vec3(view.g.w)), vec3(1.0)));
         col = vec4(v * col.a, col.a);
     }
-    if (view.d.z > 0.5 && col.a > 0.0) {
+    if (view.d.z > 0.5 && view.d.z < 3.5 && col.a > 0.0) {
         // Colour management, Proof Colors, Gamut Warning: the document's display LUT (alpha flags
         // out-of-gamut colours).
         let c = clamp(col.rgb / col.a, vec3(0.0), vec3(1.0));
