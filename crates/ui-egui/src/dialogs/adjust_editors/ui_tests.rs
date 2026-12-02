@@ -181,6 +181,35 @@ fn every_adjustment_layer_edits_through_properties() {
     }
 }
 
+/// A Properties gesture changes the layer (and so the canvas) when it ends: while the pointer still holds the
+/// control, only the control follows it, so a large document doesn't recomposite for every pointer move.
+#[test]
+fn properties_gestures_apply_to_the_layer_on_release() {
+    let mut h = app_harness("exposure", "rgb", 16);
+    let (_, before) = layer(&h);
+    let steps = history_len(&h);
+    let r = sliders(&h).first().copied().expect("an Exposure slider");
+    let shown = |h: &Harness<'_, Box<PhotocraftApp>>| h.query_all_by_role(Role::Slider).map(|n| format!("{:?}", n.accesskit_node().numeric_value())).collect::<Vec<_>>();
+    let shown_before = shown(&h);
+    let (from, to) = (r.center() - vec2(r.width() * 0.2, 0.0), r.center() + vec2(r.width() * 0.2, 0.0));
+    h.hover_at(from);
+    h.run_steps(1);
+    h.drag_at(from);
+    h.run_steps(1);
+    for i in 1..=3 {
+        h.hover_at(from + (to - from) * (i as f32 / 3.0));
+        h.run_steps(1);
+    }
+    assert_ne!(shown(&h), shown_before, "the slider follows the pointer");
+    assert_eq!(layer(&h).1, before, "the layer keeps its value while the pointer holds the slider");
+    assert!(h.state().live_adjust.is_none(), "the canvas shows the committed layer while the pointer holds the slider");
+    assert_eq!(history_len(&h), steps);
+    h.drop_at(to);
+    h.run_steps(3);
+    assert_ne!(layer(&h).1, before, "releasing applies the edit");
+    assert_eq!(history_len(&h), steps + 1, "one history step");
+}
+
 /// #8047: the framework Channel Mixer editor has red, green and blue outputs only, so a CMYK
 /// document's mixer (cyan, magenta, yellow and black outputs) is not opened in it. The Properties
 /// panel says why and edits nothing, the Image › Adjustments dialog refuses with the same reason,

@@ -494,5 +494,6 @@ pub(crate) fn retain_gpu_documents(app: &mut PhotocraftApp) {
     if app.proxy_uploaded.is_some_and(|(doc, _)| !documents.iter().any(|st| st.doc.id == doc)) {
         app.proxy_uploaded = None;
         app.proxy = None;
+        app.live_proxy.forget();
     }
 }

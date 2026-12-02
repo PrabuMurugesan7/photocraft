@@ -375,6 +375,10 @@ pub(super) fn ensure_proxy_preview(app: &mut PhotocraftApp, idx: usize, zoom: f3
     if k <= 1 {
         return None;
     }
+    // The desktop app makes the frames off the UI thread (`live_proxy`), so the panel's controls stay responsive.
+    if app.background_jobs {
+        return proxy_preview_off_thread(app, doc, revision, layer, params, k);
+    }
     let fresh = matches!(&app.proxy, Some((d, r, kk, _)) if *d == doc_id && *r == revision && *kk == k);
     if !fresh {
         app.proxy = Some((doc_id, revision, k, std::sync::Arc::new(crate::proxy::proxy_document(&doc, k))));
@@ -400,4 +404,44 @@ pub(super) fn ensure_proxy_preview(app: &mut PhotocraftApp, idx: usize, zoom: f3
         app.proxy_uploaded = Some((doc_id, hash));
     }
     Some((k, key, [proxy.size.width, proxy.size.height]))
+}
+
+/// [`ensure_proxy_preview`] in the desktop app: shows the drag's last finished frame while the frame of the latest
+/// settings is made on its own thread (`live_proxy`), and uploads each frame as it lands.
+fn proxy_preview_off_thread(
+    app: &mut PhotocraftApp,
+    doc: std::sync::Arc<Document>,
+    revision: u64,
+    layer: photocraft_doc::LayerId,
+    params: serde_json::Value,
+    k: u32,
+) -> Option<(u32, u64, [u32; 2])> {
+    use super::live_proxy::Request;
+    let key = doc.id.0 ^ (1u64 << 62);
+    let text = params.to_string();
+    let hash = text.bytes().fold(revision.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(k), |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let want = Request { doc: doc.id, revision, layer, k, hash };
+    // A frame of this drag lands: any of its settings moves the canvas along; one of an older revision or another
+    // layer is dropped.
+    if let Some((done, Some(frame))) = app.live_proxy.poll()
+        && done.same_drag(&want)
+    {
+        let size = [frame.proxy.size.width, frame.proxy.size.height];
+        let (display, _) = canvas_display(app, &doc, None);
+        app.gpu.as_ref()?.upload_buffer_full(key, &texture_buffer(display.as_deref(), &frame.pixels), doc.depth);
+        app.proxy = Some((doc.id, revision, k, frame.proxy));
+        app.proxy_uploaded = Some((doc.id, done.hash));
+        app.live_proxy.shown = Some((done, size));
+    }
+    if app.proxy_uploaded != Some((doc.id, hash)) && !app.live_proxy.busy() {
+        let base = app.proxy.as_ref().filter(|(d, r, kk, _)| *d == doc.id && *r == revision && *kk == k).map(|p| p.3.clone());
+        let ctx = app.ctx().clone();
+        if let Err(error) = app.live_proxy.start(want, ctx, doc.clone(), base, params) {
+            app.ui.status = error;
+        }
+    }
+    // The drag's last frame while the latest is made. After an edit lands (a new revision) that is the frame of the
+    // settings it committed, which is what the document now shows.
+    let (shown, size) = app.live_proxy.shown?;
+    (shown.doc == doc.id && shown.layer == layer && shown.k == k).then_some((k, key, size))
 }

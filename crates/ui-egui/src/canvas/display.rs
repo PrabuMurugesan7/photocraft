@@ -194,7 +194,10 @@ pub(crate) fn display_doc_live(app: &mut PhotocraftApp, idx: usize, live: LivePr
     let st = &app.session.documents()[idx];
     let revision = st.revision;
     let snapshot = st.doc.clone();
+    // While the first reduced frame of a zoomed-out drag is made off the UI thread, the canvas keeps the document as it
+    // is rather than compositing the drag at full size meanwhile (`live_proxy`).
     if let Some((layer, params)) = app.live_adjust.clone()
+        && !app.live_proxy.waiting(snapshot.id, layer)
         && let Some(l) = snapshot.layer(layer)
         && let LayerContent::Adjustment(a) = &l.content
     {

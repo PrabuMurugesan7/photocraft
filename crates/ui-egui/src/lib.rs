@@ -456,6 +456,8 @@ pub struct PhotocraftApp {
     pub(crate) proxy: Option<(DocId, u64, u32, std::sync::Arc<Document>)>,
     /// Key of the preview currently uploaded to the GPU (doc, params hash).
     pub(crate) proxy_uploaded: Option<(DocId, u64)>,
+    /// The Properties drag preview the proxy texture shows (desktop: built off the UI thread), and the one being built.
+    pub(crate) live_proxy: canvas::live_proxy::LiveProxy,
     /// Live filter preview (proxy document with the filter applied).
     pub(crate) guide_edit: Option<guide_edit::Draft>,
     pub(crate) filter_preview: Option<filter_dialog::FilterPreview>,

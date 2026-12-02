@@ -173,6 +173,7 @@ fn drop_canvas(app: &mut PhotocraftApp, fault: &photocraft_gpu::Fault) -> bool {
     // Viewport pages lived on the GPU too: their work stops, and the CPU canvas draws instead.
     app.streams.clear();
     app.proxy_uploaded = None;
+    app.live_proxy.forget();
     app.prefs_rt.gpu_style = None;
     app.perf.gpu = false;
     crate::render_path::note_app(app, Some(crate::render_path::CpuReason::from_fault(fault)));
@@ -283,6 +284,7 @@ fn retry_now(app: &mut PhotocraftApp) -> bool {
     // The CPU canvas's egui textures: rebuild every view on the GPU.
     app.canvases.clear();
     app.proxy_uploaded = None;
+    app.live_proxy.forget();
     crate::render_path::note_app(app, None);
     app.perf.gpu_info.lost = None;
     app.ui.status = tl!("GPU acceleration resumed.").to_string();

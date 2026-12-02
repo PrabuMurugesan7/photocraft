@@ -35,6 +35,7 @@ pub(crate) mod document_display;
 pub(crate) mod document_windows;
 mod eyedropper_tool;
 pub(crate) mod filter_preview;
+pub(crate) mod live_proxy;
 pub mod gpu_canvas;
 mod gpu_picture;
 pub mod guide_select;

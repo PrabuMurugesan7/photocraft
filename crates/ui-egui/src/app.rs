@@ -111,6 +111,7 @@ impl PhotocraftApp {
             bounds_cache: HashMap::new(),
             proxy: None,
             proxy_uploaded: None,
+            live_proxy: Default::default(),
             guide_edit: None,
             filter_preview: None,
             filter_live: craft::imaging::ui::LivePreview::new(craft::imaging::ui::PreviewLane::Dialog),
