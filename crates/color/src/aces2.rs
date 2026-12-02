@@ -1253,3 +1253,29 @@ mod tests {
         assert!(cv.iter().all(|c| (0.0..=1.0).contains(c)), "{cv:?}");
     }
 }
+
+#[cfg(test)]
+mod reference {
+    /// ACEScg colours through the sRGB 100-nit transform agree with OpenColorIO 2.4's built-in
+    /// config (`ocio://default`, display "sRGB - Display", view "ACES 2.0 - SDR 100 nits
+    /// (Rec.709)"), as OpenImageIO 3.2.2's `ImageBufAlgo.ociodisplay` printed them to four
+    /// decimals: an independent implementation of the same transform, run as a separate program.
+    #[test]
+    fn matches_an_independent_implementation() {
+        let t = super::OutputTransform::srgb_100();
+        let m = super::ap1_to_ap0_matrix();
+        let cases: [([f32; 3], [f32; 3]); 6] = [
+            ([0.18, 0.18, 0.18], [0.3492, 0.3492, 0.3492]),
+            ([1.0, 1.0, 1.0], [0.7067, 0.7067, 0.7067]),
+            ([2.0, 2.0, 2.0], [0.8209, 0.8209, 0.8209]),
+            ([4.0, 0.5, 0.2], [1.0, 0.5727, 0.51]),
+            ([0.05, 0.3, 0.02], [0.0113, 0.4513, 0.1577]),
+            ([0.4, 0.1, 0.8], [0.6053, 0.1713, 0.752]),
+        ];
+        for (acescg, want) in cases {
+            let got = t.forward(super::apply_matrix(acescg, &m));
+            let err = (0..3).map(|i| (got[i] - want[i]).abs()).fold(0.0, f32::max);
+            assert!(err < 2e-4, "{acescg:?}: {got:?}, OpenColorIO {want:?}");
+        }
+    }
+}
