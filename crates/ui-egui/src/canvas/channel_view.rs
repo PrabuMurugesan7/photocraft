@@ -19,7 +19,7 @@ use photocraft_engine::channel_cmds::{ChannelView, color_count};
 use photocraft_engine::color_cmds::ColorExt;
 use photocraft_engine::mask_view_cmds::MaskViewMode;
 use photocraft_geom::Rect;
-use photocraft_raster::{Surface, from_rgba, to_rgba};
+use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 
 use crate::PhotocraftApp;
 
@@ -112,11 +112,14 @@ impl Screen {
     }
 }
 
-/// The proxy [`composite`] and [`inks`] sample the whole canvas from at `factor` (#10249): it
-/// picks the same pixels (`downsample` keeps every factor-th one) for ~1/factor² of the
-/// compositing. `None` unless `r` is the whole canvas and a proxy composites the same.
+/// The proxy [`composite`] and [`inks`] sample `r` from at `factor` (#10249): it picks the same
+/// pixels (`downsample` keeps every factor-th one) for ~1/factor² of the compositing, and only
+/// within `r`, so a detail tile of a zoomed view costs its own area, not the canvas's. `None`
+/// unless `r` starts on the factor grid (the proxy's pixels are the document's multiples of
+/// `factor`) and a proxy composites the same. Its pixel `(x, y)` is document pixel `(x, y)·factor`.
 fn proxy(doc: &Document, r: Rect, factor: u32) -> Option<Document> {
-    if factor <= 1 || r != doc.bounds() || !proxy_matches(doc) {
+    let f = i32::try_from(factor).ok()?;
+    if factor <= 1 || r.x0.rem_euclid(f) != 0 || r.y0.rem_euclid(f) != 0 || !proxy_matches(doc) {
         return None;
     }
     // Only Multichannel composites read the extra channels; the selection and Quick Mask never
@@ -127,7 +130,15 @@ fn proxy(doc: &Document, r: Rect, factor: u32) -> Option<Document> {
     }
     layers_only.selection = None;
     layers_only.quick_mask = None;
-    Some(photocraft_compose::proxy::proxy_document(&layers_only, factor))
+    // The whole canvas is the common case (the base texture): no clip to work out.
+    let area = (r != doc.bounds()).then_some(r);
+    Some(photocraft_compose::proxy::proxy_document_within(&layers_only, factor, area))
+}
+
+/// Where `r` lies on the [`proxy`] of it at `factor`: `w`×`h` pixels from `r`'s origin divided by `factor`.
+fn proxy_rect(r: Rect, factor: u32, w: u32, h: u32) -> Rect {
+    let f = factor.max(1) as i32;
+    Rect::from_xywh(r.x0.div_euclid(f), r.y0.div_euclid(f), w, h)
 }
 
 /// Composite RGBA (over white, like Photoshop's channel views) at `factor` stride.
@@ -136,7 +147,7 @@ fn composite(doc: &Document, r: Rect, factor: u32) -> Vec<[f32; 4]> {
     let (w, h) = (r.width().div_ceil(factor), r.height().div_ceil(factor));
     if let Some(p) = proxy(doc, r, factor) {
         let mut out = Vec::with_capacity((w * h) as usize);
-        let _ = photocraft_compose::render_bands(&p, Rect::new(0, 0, w as i32, h as i32), 0, |band| -> Result<(), ()> {
+        let _ = photocraft_compose::render_bands(&p, proxy_rect(r, factor, w, h), 0, |band| -> Result<(), ()> {
             out.extend(band.px.iter().map(|p| {
                 let a = p[3].clamp(0.0, 1.0);
                 [p[0] * a + 1.0 - a, p[1] * a + 1.0 - a, p[2] * a + 1.0 - a, 1.0]
@@ -154,8 +165,8 @@ fn composite(doc: &Document, r: Rect, factor: u32) -> Vec<[f32; 4]> {
 /// when there is one.
 fn inks(doc: &Document, r: Rect, factor: u32) -> Vec<[f32; 4]> {
     if let Some(p) = proxy(doc, r, factor) {
-        let (w, h) = (r.width().div_ceil(factor) as i32, r.height().div_ceil(factor) as i32);
-        let (xs, ys): (Vec<i32>, Vec<i32>) = ((0..w).collect(), (0..h).collect());
+        let at = proxy_rect(r, factor, r.width().div_ceil(factor), r.height().div_ceil(factor));
+        let (xs, ys): (Vec<i32>, Vec<i32>) = ((at.x0..at.x1).collect(), (at.y0..at.y1).collect());
         return ink_samples(&p, &xs, &ys);
     }
     let f = factor as usize;
@@ -242,7 +253,8 @@ fn composite_at(doc: &Document, r: Rect, factor: u32, inked: &[usize]) -> Vec<[f
     let f = factor as usize;
     let at = |o: i32, s: usize| o.saturating_add((s * f) as i32);
     let area = Rect::new(at(r.x0, bx0), at(r.y0, by0), at(r.x0, bx1 - 1).saturating_add(1).min(r.x1), at(r.y0, by1 - 1).saturating_add(1).min(r.y1));
-    let proxy = factor > 1 && r == doc.bounds() && proxy_matches(doc);
+    let f = factor.max(1) as i32;
+    let proxy = factor > 1 && r.x0.rem_euclid(f) == 0 && r.y0.rem_euclid(f) == 0 && proxy_matches(doc);
     let whole_cost = r.size().area() / if proxy { u64::from(factor) * u64::from(factor) } else { 1 };
     if area.size().area() < whole_cost {
         let (px, bw) = (composite_sampled(doc, area, factor), bx1 - bx0);
@@ -386,31 +398,53 @@ fn render_with_source(
         let pixels = composite_px(doc, r, factor, ink);
         // The inks show through the document's own CMYK profile, as in its composite.
         let space = photocraft_compose::cmyk_space(doc);
-        photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
-            pixels
-                .iter()
-                .map(|&px| {
-                    // CMYK samples are inks already (opaque: flattened onto paper).
-                    let mut native = if ink { px.into_iter().chain(fmt.alpha.then_some(1.0)).collect() } else { from_rgba(&fmt, px) };
-                    if shown.len() == 1 && !in_color {
-                        let x = native[shown[0]];
-                        // Ink channels read dark where there is ink.
-                        let g = if mode == ColorMode::Cmyk { 1.0 - x } else { x };
-                        return [g, g, g, 1.0];
-                    }
-                    for (k, x) in native[..colors].iter_mut().enumerate() {
-                        if !v.color_visible(k) {
-                            // Hidden channels contribute nothing (Lab: neutral a/b, and a neutral
-                            // Lightness under Show Channels in Color, so an isolated a/b channel
-                            // tints over mid gray instead of black, as the reference editor does).
-                            *x = if mode == ColorMode::Lab && (k > 0 || in_color) { 0.5 } else { 0.0 };
-                        }
-                    }
-                    let c = to_rgba(&fmt, &native);
-                    [c[0], c[1], c[2], 1.0]
-                })
-                .collect()
-        })
+        let channels = fmt.channels();
+        let visible: Vec<bool> = (0..colors).map(|k| v.color_visible(k)).collect();
+        // One sample of the view: its native values (no allocation: this runs for every pixel of a big view).
+        let view_px = |px: [f32; 4]| -> [f32; 4] {
+            let mut native = [0.0f32; 8];
+            if ink {
+                // CMYK samples are inks already (opaque: flattened onto paper).
+                native[..4].copy_from_slice(&px);
+                native[4] = 1.0;
+            } else {
+                from_rgba_into(&fmt, px, &mut native);
+            }
+            if shown.len() == 1 && !in_color {
+                let x = native[shown[0]];
+                // Ink channels read dark where there is ink.
+                let g = if mode == ColorMode::Cmyk { 1.0 - x } else { x };
+                return [g, g, g, 1.0];
+            }
+            for (k, x) in native[..colors].iter_mut().enumerate() {
+                if !visible[k] {
+                    // Hidden channels contribute nothing (Lab: neutral a/b, and a neutral
+                    // Lightness under Show Channels in Color, so an isolated a/b channel
+                    // tints over mid gray instead of black, as the reference editor does).
+                    *x = if mode == ColorMode::Lab && (k > 0 || in_color) { 0.5 } else { 0.0 };
+                }
+            }
+            let c = to_rgba(&fmt, &native[..channels]);
+            [c[0], c[1], c[2], 1.0]
+        };
+        let mut out = vec![[0.0f32; 4]; pixels.len()];
+        // In chunks across the cores off the web; the CMYK space is per thread, so each chunk sets it.
+        let convert = |(out, px): (&mut [[f32; 4]], &[[f32; 4]])| {
+            photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
+                for (o, &p) in out.iter_mut().zip(px) {
+                    *o = view_px(p);
+                }
+            });
+        };
+        const CHUNK: usize = 4096;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use rayon::prelude::*;
+            out.par_chunks_mut(CHUNK).zip(pixels.par_chunks(CHUNK)).for_each(convert);
+        }
+        #[cfg(target_arch = "wasm32")]
+        out.chunks_mut(CHUNK).zip(pixels.chunks(CHUNK)).for_each(convert);
+        out
     } else {
         vec![[0.0; 4]; n]
     };
@@ -467,7 +501,14 @@ fn render_with_source(
         let [cr, cg, cb] = mask_rgb;
         tint(sample(m, r, factor), photocraft_color::Color::rgb(cr, cg, cb), mask_opacity, &|x| 1.0 - x);
     }
-    Some(out.into_iter().map(|p| Color32::from_rgba_premultiplied(q(p[0]), q(p[1]), q(p[2]), q(p[3]))).collect())
+    let color = |p: &[f32; 4]| Color32::from_rgba_premultiplied(q(p[0]), q(p[1]), q(p[2]), q(p[3]));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        Some(out.par_iter().map(color).collect())
+    }
+    #[cfg(target_arch = "wasm32")]
+    Some(out.iter().map(color).collect())
 }
 
 /// `r` of a one-channel surface sampled every `factor` px, mapped to colours row by row (in

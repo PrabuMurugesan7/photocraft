@@ -10,8 +10,15 @@ use photocraft_raster::Surface;
 
 /// Nearest-neighbour downsample of a surface by integer factor `k` (document coordinates / k).
 pub fn downsample(s: &Surface, k: u32) -> Surface {
+    downsample_within(s, k, None)
+}
+
+/// [`downsample`] of the pixels in `area` (document pixels; everything when `None`): each proxy pixel
+/// whose source pixel lies there is the one the whole downsample has, the others keep the default
+/// pixel. Reads only that part of `s`, so a view of part of a large document costs that part.
+pub fn downsample_within(s: &Surface, k: u32, area: Option<Rect>) -> Surface {
     let mut out = Surface::with_default(s.format(), &s.default_pixel());
-    let b = s.content_bounds();
+    let b = area.map_or_else(|| s.content_bounds(), |a| s.content_bounds().intersect(&a));
     if b.is_empty() || k <= 1 {
         return if k <= 1 { s.clone() } else { out };
     }
@@ -52,7 +59,8 @@ pub fn downsample(s: &Surface, k: u32) -> Surface {
     out
 }
 
-fn shrink_layer(l: &mut Layer, k: u32) {
+fn shrink_layer(l: &mut Layer, k: u32, area: Option<Rect>) {
+    let downsample = |s: &Surface, k: u32| downsample_within(s, k, area);
     if let Some(f) = &mut l.frame {
         f.transform = Affine::scale(1.0 / f64::from(k)).mul(&f.transform);
         if let Some(s) = &mut f.stroke {
@@ -81,12 +89,12 @@ fn shrink_layer(l: &mut Layer, k: u32) {
                 ab.rect = Rect::new(edge(ab.rect.x0), edge(ab.rect.y0), edge(ab.rect.x1), edge(ab.rect.y1));
             }
             for c in &mut g.children {
-                shrink_layer(c, k);
+                shrink_layer(c, k, area);
             }
         }
         LayerContent::Text(t) => t.cache = t.cache.as_ref().map(|s| downsample(s, k)),
         LayerContent::Shape(sh) => sh.cache = sh.cache.as_ref().map(|s| downsample(s, k)),
-        LayerContent::Smart(so) => shrink_smart(so, k),
+        LayerContent::Smart(so) => shrink_smart(so, k, area),
         LayerContent::Adjustment(_) | LayerContent::Fill(_) => {}
     }
 }
@@ -95,7 +103,8 @@ fn shrink_layer(l: &mut Layer, k: u32) {
 /// placement too. A preview that adds a smart filter re-renders the source through the placement;
 /// left in full-size document coordinates, that render came out `k` times too large on the proxy
 /// canvas, so the Curves preview on a smart object zoomed in (#5766).
-fn shrink_smart(so: &mut SmartObject, k: u32) {
+fn shrink_smart(so: &mut SmartObject, k: u32, area: Option<Rect>) {
+    let downsample = |s: &Surface, k: u32| downsample_within(s, k, area);
     so.cache = so.cache.as_ref().map(|s| downsample(s, k));
     if let Some(m) = &mut so.filter_mask {
         m.surface = downsample(&m.surface, k);
@@ -114,13 +123,21 @@ fn shrink_smart(so: &mut SmartObject, k: u32) {
 /// selection scales with it, so a filter previewed on the proxy stays inside the (feathered)
 /// selection exactly as the full-size result does.
 pub fn proxy_document(doc: &Document, k: u32) -> Document {
+    proxy_document_within(doc, k, None)
+}
+
+/// [`proxy_document`] whose pixels are downsampled only within `area` (document pixels; everything
+/// when `None`, see [`downsample_within`]): a composite of the proxy over `area / k` matches the
+/// whole proxy's there, for the work of that part. For views of part of a large document.
+pub fn proxy_document_within(doc: &Document, k: u32, area: Option<Rect>) -> Document {
+    let downsample = |s: &Surface, k: u32| downsample_within(s, k, area);
     let mut p = doc.clone();
     if k <= 1 {
         return p;
     }
     p.size = Size::new(doc.size.width.div_ceil(k), doc.size.height.div_ceil(k));
     for l in &mut p.layers {
-        shrink_layer(l, k);
+        shrink_layer(l, k, area);
     }
     // Spot channels are printed under Multichannel composites.
     for c in &mut p.channels {

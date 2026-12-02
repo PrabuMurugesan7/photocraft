@@ -1,8 +1,8 @@
-use std::cell::OnceCell;
+use std::sync::{Arc, OnceLock};
 
 // PLAN: assumed `craft::behavior::PixelSize` (behavior/src/pixel_size.rs).
 use craft::behavior::PixelSize;
-use craft::ui::primitives::{Revision, ThumbRender, ThumbRequest, ThumbSource, thumb_image as frame_image};
+use craft::ui::primitives::{LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource, thumb_image as frame_image};
 
 use super::{DocId, Document, PhotocraftApp};
 use crate::channels_panel::Row;
@@ -142,21 +142,51 @@ impl Reduced {
     }
 }
 
+/// Documents up to this many pixels reduce their composite for the Channels thumbnails on the UI thread; larger ones on
+/// a thumbnail lane, keeping the pictures they had until the new ones land. A 4096x2642 32-bit plate takes hundreds of
+/// milliseconds to reduce (`examples/channels_curves_bench.rs`), which froze the window each time the panel showed or
+/// an edit landed.
+pub(crate) const SYNC_REDUCE_PIXELS: u64 = 1 << 20;
+
+/// The reduced composite every composite and colour row of one document revision samples, made at most once whichever
+/// row, pass or lane asks first (`OnceLock` makes later askers wait for it rather than reduce again).
+type SharedReduced = Arc<OnceLock<Reduced>>;
+
+/// What a [`SharedReduced`] belongs to: the pixel revision, the scratch read-error generation (`crate::scratch_reads`)
+/// and the size.
+type ReducedKey = (u64, u64, u32, u32);
+
+/// The [`SharedReduced`] of `st`'s current pixels, kept in `ctx` per document: other pixels start a new one.
+fn shared_reduced(ctx: &egui::Context, st: &photocraft_engine::DocState) -> SharedReduced {
+    let key: ReducedKey = (st.pixel_revision, crate::scratch_reads::generation(), st.doc.size.width, st.doc.size.height);
+    let id = egui::Id::unique(("photocraft.channels.reduced", st.doc.id.0));
+    ctx.data_mut(|d| match d.get_temp::<(ReducedKey, SharedReduced)>(id) {
+        Some((k, cell)) if k == key => cell,
+        _ => {
+            let cell = SharedReduced::default();
+            d.insert_temp(id, (key, cell.clone()));
+            cell
+        }
+    })
+}
+
 /// The Channels panel's pictures of one document, made per pass: the source the framework thumbnail store asks.
 pub(crate) struct ChannelThumbs<'a> {
     st: &'a photocraft_engine::DocState,
     show_color: bool,
-    reduced: OnceCell<Reduced>,
+    reduced: SharedReduced,
 }
 
 impl<'a> ChannelThumbs<'a> {
     /// The thumbnails of `doc`, tinted as the preferences' Show Channels in Color says.
     pub(crate) fn new(app: &'a PhotocraftApp, doc: &'a photocraft_engine::DocState) -> Self {
-        Self { st: doc, show_color: app.session.prefs().interface.show_channels_in_color, reduced: OnceCell::new() }
+        Self { st: doc, show_color: app.session.prefs().interface.show_channels_in_color, reduced: shared_reduced(app.ctx(), doc) }
     }
 
-    fn reduced(&self) -> &Reduced {
-        self.reduced.get_or_init(|| Reduced::of(&self.st.doc))
+    /// Whether the composite and colour rows render on the UI thread: their reduced composite is made already, or the
+    /// document is small enough to make it there.
+    pub(crate) fn renders_now(&self) -> bool {
+        self.reduced.get().is_some() || self.st.doc.size.area() <= SYNC_REDUCE_PIXELS
     }
 
     /// The surface a mask, alpha or Quick Mask row shows.
@@ -197,43 +227,66 @@ impl ThumbSource<Row> for ChannelThumbs<'_> {
     fn render(&self, key: &Row, request: &ThumbRequest) -> ThumbRender {
         let doc = &self.st.doc;
         let (dw, dh) = (doc.size.width.max(1), doc.size.height.max(1));
-        let (x0, y0, x1, y1) = pixel_span(request.region, dw, dh);
-        let frame = PixelSize::new(x1 - x0, y1 - y0);
-        let image = match *key {
-            Row::Composite => {
-                let r = self.reduced();
-                frame_image(frame, request.side, |x, y| {
-                    let i = r.at(x0 + x, y0 + y, dw, dh) * 4;
-                    [r.pixels[i], r.pixels[i + 1], r.pixels[i + 2], 255]
-                })
-            }
-            Row::Color(k) => {
-                let r = self.reduced();
-                let fmt = doc.pixel_format();
-                frame_image(frame, request.side, |x, y| {
-                    let i = r.at(x0 + x, y0 + y, dw, dh);
-                    let g = match &r.inks {
-                        // Ink channels read dark where there is ink.
-                        Some(inks) => 1.0 - inks[i][k],
-                        None => {
-                            let p = &r.pixels[i * 4..i * 4 + 4];
-                            photocraft_raster::from_rgba(&fmt, [p[0], p[1], p[2], 255].map(|v| f32::from(v) / 255.0))[k]
-                        }
-                    };
-                    let byte = (g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                    channel_tint(fmt.mode, k, byte, self.show_color).to_array()
-                })
+        match *key {
+            Row::Composite | Row::Color(_) => {
+                let row = ColorRow { key: *key, fmt: doc.pixel_format(), show_color: self.show_color, size: (dw, dh), request: *request };
+                if self.renders_now() {
+                    return ThumbRender::Ready(row.picture(self.reduced.get_or_init(|| Reduced::of(doc))));
+                }
+                // The job owns what it reads: the document revision this pass shows and the shared reduction.
+                let (doc, reduced) = (Arc::clone(doc), Arc::clone(&self.reduced));
+                ThumbRender::Later(Box::new(move |_| Ok(LoadedPicture::Image(row.picture(reduced.get_or_init(|| Reduced::of(&doc)))))))
             }
             Row::Alpha(_) | Row::QuickMask | Row::LayerMask => {
                 let Some(surface) = self.surface(key) else { return ThumbRender::Blank };
-                frame_image(frame, request.side, |x, y| {
+                let (x0, y0, x1, y1) = pixel_span(request.region, dw, dh);
+                ThumbRender::Ready(frame_image(PixelSize::new(x1 - x0, y1 - y0), request.side, |x, y| {
                     let v = surface.sample_channel((x0 + x) as i32, (y0 + y) as i32, 0);
                     let g = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                     [g, g, g, 255]
-                })
+                }))
             }
-        };
-        ThumbRender::Ready(image)
+        }
+    }
+}
+
+/// What a composite or colour row's picture needs besides the reduced composite, owned so a thumbnail lane can make it.
+#[derive(Clone, Copy)]
+struct ColorRow {
+    key: Row,
+    fmt: photocraft_color::PixelFormat,
+    show_color: bool,
+    /// The document's size, at least 1x1.
+    size: (u32, u32),
+    request: ThumbRequest,
+}
+
+impl ColorRow {
+    /// The row's picture, sampled from `r`.
+    fn picture(&self, r: &Reduced) -> egui::ColorImage {
+        let (dw, dh) = self.size;
+        let (x0, y0, x1, y1) = pixel_span(self.request.region, dw, dh);
+        let frame = PixelSize::new(x1 - x0, y1 - y0);
+        let fmt = self.fmt;
+        match self.key {
+            Row::Color(k) => frame_image(frame, self.request.side, |x, y| {
+                let i = r.at(x0 + x, y0 + y, dw, dh);
+                let g = match &r.inks {
+                    // Ink channels read dark where there is ink.
+                    Some(inks) => 1.0 - inks[i][k],
+                    None => {
+                        let p = &r.pixels[i * 4..i * 4 + 4];
+                        photocraft_raster::from_rgba(&fmt, [p[0], p[1], p[2], 255].map(|v| f32::from(v) / 255.0))[k]
+                    }
+                };
+                let byte = (g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                channel_tint(fmt.mode, k, byte, self.show_color).to_array()
+            }),
+            _ => frame_image(frame, self.request.side, |x, y| {
+                let i = r.at(x0 + x, y0 + y, dw, dh) * 4;
+                [r.pixels[i], r.pixels[i + 1], r.pixels[i + 2], 255]
+            }),
+        }
     }
 }
 

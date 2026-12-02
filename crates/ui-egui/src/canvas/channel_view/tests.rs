@@ -587,6 +587,22 @@ fn proxy_composite_matches_the_full_resolution_one() {
                 for (i, (p, f)) in proxy.iter().zip(&full).enumerate() {
                     assert!(p.iter().zip(f).all(|(p, f)| (p - f).abs() < 1e-4), "{mode:?} {depth:?} /{factor} px {i}: {p:?} != {f:?}");
                 }
+                // A detail tile of a zoomed view (on the factor grid) composites a proxy of just that area, with the same
+                // pixels; off the grid it keeps sampling the full resolution.
+                let f = factor as i32;
+                let tile = Rect::new(2 * f, f, 2 * f + 17, f + 11);
+                assert!(super::proxy(&doc, tile, factor).is_some(), "/{factor}: a tile on the grid composites a proxy");
+                assert!(super::proxy(&doc, Rect::new(2 * f + 1, f, 30, 20), factor).is_none(), "/{factor}: off the grid it doesn't");
+                let (tile_proxy, tile_full) = (composite_px(&doc, tile, factor, false), composite_sampled(&doc, tile, factor));
+                assert_eq!(tile_proxy.len(), tile_full.len());
+                for (i, (p, f)) in tile_proxy.iter().zip(&tile_full).enumerate() {
+                    assert!(p.iter().zip(f).all(|(p, f)| (p - f).abs() < 1e-4), "{mode:?} {depth:?} /{factor} tile px {i}: {p:?} != {f:?}");
+                }
+                if mode == ColorMode::Cmyk {
+                    let xs: Vec<i32> = (tile.x0..tile.x1).step_by(factor as usize).collect();
+                    let ys: Vec<i32> = (tile.y0..tile.y1).step_by(factor as usize).collect();
+                    assert_eq!(inks(&doc, tile, factor), ink_samples(&doc, &xs, &ys), "/{factor}: the tile's inks");
+                }
                 let mut v = ChannelView::default();
                 v.set_alpha_visible(0, true);
                 v.set_alpha_visible(1, true);

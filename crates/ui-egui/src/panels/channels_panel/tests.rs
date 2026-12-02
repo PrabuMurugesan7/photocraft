@@ -86,6 +86,42 @@ fn cmyk_channel_thumbs_upload_the_document_inks() {
     assert_eq!(centre(Row::Color(3)), egui::Color32::from_gray(255), "rich black has no K");
 }
 
+/// On a large document the composite and colour pictures are made on a thumbnail lane, not the UI thread: showing the
+/// panel or landing an edit used to reduce the whole composite there (seconds on a 32-bit plate). One reduction serves
+/// every row and later pass of the same pixels, and gives the pictures the UI thread would have made; new pixels go
+/// back to the lane.
+#[test]
+fn large_documents_make_their_channel_pictures_off_the_ui_thread() {
+    use craft::host::queue::Cancel;
+    use craft::ui::primitives::LoadedPicture;
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"width": 1200, "height": 900, "background": "#336699"})).unwrap();
+    let request = ThumbRequest::for_cell(28.0, 1.0);
+    let made = |render: ThumbRender| match render {
+        ThumbRender::Later(job) => match job(&Cancel::new()) {
+            Ok(LoadedPicture::Image(image)) => image,
+            _ => panic!("the job makes a picture"),
+        },
+        _ => panic!("a large document's picture is made on a lane"),
+    };
+    let st = app.session.active().unwrap();
+    assert!(st.doc.size.area() > crate::app::thumbs::SYNC_REDUCE_PIXELS, "the document is above the UI thread's size");
+    let source = ChannelThumbs::new(&app, st);
+    let red_from_lane = made(source.render(&Row::Color(0), &request));
+    // The lane's reduction now serves the other rows on the UI thread, in this pass and the next.
+    let ThumbRender::Ready(composite) = source.render(&Row::Composite, &request) else { panic!("the reduction is shared") };
+    let next = ChannelThumbs::new(&app, st);
+    let ThumbRender::Ready(red_now) = next.render(&Row::Color(0), &request) else { panic!("and kept for the same pixels") };
+    assert_eq!(red_from_lane, red_now, "the lane makes the picture the UI thread makes");
+    let centre = |img: &egui::ColorImage| img[(img.size[0] / 2, img.size[1] / 2)];
+    assert_eq!(centre(&composite), egui::Color32::from_rgb(0x33, 0x66, 0x99), "the composite shows the document");
+    assert_eq!(centre(&red_now), egui::Color32::from_gray(0x33), "Red shows the red values");
+    app.run("edit.fill", json!({"color": "#cc0000"})).unwrap();
+    let st = app.session.active().unwrap();
+    let red_after = made(ChannelThumbs::new(&app, st).render(&Row::Color(0), &request));
+    assert_ne!(centre(&red_after), centre(&red_now), "new pixels are reduced again");
+}
+
 /// Each event runs its engine command; a reorder is one history step and counts alpha channels only.
 #[test]
 fn channel_events_run_their_commands() {
