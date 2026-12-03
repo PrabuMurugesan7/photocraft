@@ -295,6 +295,28 @@ pub(crate) fn proxy_matches(doc: &Document) -> bool {
     photocraft_compose::proxy::proxy_faithful(doc)
 }
 
+/// The channel view `v` of `doc` as the GPU canvas's shader can draw it from the composite texture: some but not all
+/// colour channels of an RGB document of 8 or 16 bits per channel (whose texture holds the composite's own values),
+/// and nothing else shown (no alpha or spot channel, Quick Mask or layer mask). `None` when the CPU draws the view.
+pub fn gpu_pick(doc: &Document, v: &ChannelView, look: Look) -> Option<crate::gpu_canvas::ChannelPick> {
+    let fmt = doc.pixel_format();
+    if fmt.mode != ColorMode::Rgb || fmt.sample == photocraft_doc::SampleType::F32 || v.is_plain(doc) {
+        return None;
+    }
+    let colors = color_count(doc);
+    let vis = v.visible_colors(colors);
+    if colors != 3 || vis == 0 || vis == colors {
+        return None;
+    }
+    let overlays = (0..doc.channels.len()).any(|i| v.alpha_shown(i));
+    let quick = doc.quick_mask.is_some() && !v.quick_mask_hidden;
+    if overlays || quick || v.layer_mask.is_some() || v.shown_layer_mask(doc).is_some() {
+        return None;
+    }
+    let shown = [0, 1, 2].map(|k| v.color_visible(k));
+    Some(crate::gpu_canvas::ChannelPick { shown, gray: vis == 1 && !look.in_color })
+}
+
 /// The channel view of `r` (document pixels, sampled every `factor` px) as premultiplied pixels,
 /// or `None` when the plain composite is all there is to show.
 pub fn render(doc: &Document, v: &ChannelView, r: Rect, factor: u32, look: Look, active: Option<photocraft_doc::LayerId>) -> Option<Vec<Color32>> {

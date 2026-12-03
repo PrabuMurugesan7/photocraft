@@ -411,6 +411,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
                 app.navigator_gpu.remove(&doc.id);
             }
         }
+        let gpu_view = picture.as_ref().is_some_and(GpuPicture::picks_channels);
         let prepared = match picture {
             Some(picture) => Some(Prepared::Gpu(picture)),
             None => CompositePrep::new(app, ctx, idx, output, live.as_ref()).map(Prepared::Cpu),
@@ -419,7 +420,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
         let grid_prep = (app.ui.view.shows(app.ui.view.show.pixel_grid) && matches!(prepared, Some(Prepared::Gpu(_))))
             .then(|| CompositePrep::new(app, ctx, idx, output, None))
             .flatten();
-        let overlay = OverlayPrep::new(app, ctx, idx, output, live.as_ref());
+        let overlay = OverlayPrep::new(app, ctx, idx, output, live.as_ref(), gpu_view);
         // The canvas edge isn't outlined while the pixels past it show (Photoshop's crop preview), nor while the Crop
         // tool hides everything outside its box (Show Cropped Area off). Both belong to the active document's frame.
         let cropped = app.session.active_index() == Some(idx);

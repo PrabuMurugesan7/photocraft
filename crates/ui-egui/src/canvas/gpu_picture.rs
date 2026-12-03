@@ -67,6 +67,8 @@ pub(crate) struct GpuPicture {
 pub(crate) fn gpu_picture(app: &mut PhotocraftApp, req: &GpuRequest<'_>) -> Option<GpuPicture> {
     let (ctx, idx, doc, output) = (req.ctx, req.idx, req.doc, req.output);
     let doc_size = [doc.size.width, doc.size.height];
+    // A channel view the shader can pick out of the composite draws on the GPU, live previews included.
+    let channels = app.session.documents().get(idx).and_then(|st| super::channel_view::gpu_pick(doc, &st.channel_view, super::channel_view::Look::of(&app.session)));
     let base = |doc_key: u64, size: [u32; 2], view_key: u64, display: u8, hdr: Option<[f32; 2]>| ViewParams {
         doc: doc_key,
         doc_size: size,
@@ -77,6 +79,7 @@ pub(crate) fn gpu_picture(app: &mut PhotocraftApp, req: &GpuRequest<'_>) -> Opti
         display,
         output: output.unwrap_or(0),
         hdr,
+        channels,
     };
     // Live adjustment previews on big documents use a downsampled proxy (see proxy.rs), unless Preferences ›
     // Performance › Low Resolution Previews is off.
@@ -118,6 +121,11 @@ impl GpuPicture {
     /// the document's bounds.
     pub(crate) fn bounds(&self) -> DRect {
         self.bounds
+    }
+
+    /// Whether the shader draws the channel view (`channel_view::gpu_pick`), so the CPU overlay leaves it out.
+    pub(crate) fn picks_channels(&self) -> bool {
+        self.params.channels.is_some()
     }
 
     /// Whether it draws the document's own texture set, which the Navigator can draw again at its size.

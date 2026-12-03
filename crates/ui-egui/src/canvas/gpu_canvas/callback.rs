@@ -83,6 +83,11 @@ impl CanvasCallback {
             Some([e, gm]) if e.is_finite() && gm.is_finite() && gm > 0.0 => (2f32.powf(e.clamp(-20.0, 20.0)), 1.0 / gm.max(0.01)),
             _ => (0.0, 1.0),
         };
+        // The channel view's pick: 0 the composite, 1 one channel as gray, 2 the shown channels in colour.
+        let (pick_mode, pick) = match p.channels {
+            Some(c) => (if c.gray { 1.0 } else { 2.0 }, c.shown.map(|on| if on { 1.0 } else { 0.0 })),
+            None => (0.0, [0.0; 3]),
+        };
         [
             screen[0] as f32,
             screen[1] as f32,
@@ -96,13 +101,13 @@ impl CanvasCallback {
             lod,
             shift[0],
             shift[1],
-            0.0,
+            pick_mode,
             0.0,
             p.display as f32,
             if out_linear { 1.0 } else { 0.0 },
-            0.0,
-            0.0,
-            0.0,
+            pick[0],
+            pick[1],
+            pick[2],
             style.gamut_opacity,
             0.0,
             0.0,

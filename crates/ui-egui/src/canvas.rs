@@ -354,7 +354,7 @@ mod rotation_preview_isolation_tests {
     /// The whole of document 0's channel view as the canvas draws it over the composite.
     fn overlay_pixels(app: &mut PhotocraftApp, ctx: &egui::Context) -> Vec<Color32> {
         use craft::ui::canvas::{PixelRect, RasterSource};
-        let source = raster_source::OverlayPrep::new(app, ctx, 0, None, None).expect("a channel view").source(app);
+        let source = raster_source::OverlayPrep::new(app, ctx, 0, None, None, false).expect("a channel view").source(app);
         let size = source.size();
         let mut out = egui::ColorImage::filled([size.width as usize, size.height as usize], Color32::TRANSPARENT);
         source.read(PixelRect::new(0, 0, size.width as i32, size.height as i32), 1, &mut out);

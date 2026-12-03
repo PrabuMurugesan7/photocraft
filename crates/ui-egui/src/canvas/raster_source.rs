@@ -326,10 +326,14 @@ pub(crate) struct OverlayPrep {
 
 impl OverlayPrep {
     /// Document `idx`'s view on `output` (`None`: the main window's display); `None` when no such document is open or
-    /// it shows the plain composite and no mask tint. `live` is the gradient a tool proposes this pass.
-    pub(crate) fn new(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, output: Option<u32>, live: LiveProposal<'_>) -> Option<Self> {
+    /// it shows the plain composite and no mask tint. `live` is the gradient a tool proposes this pass. `gpu_view`: the
+    /// GPU picture draws the channel view itself (`GpuPicture::picks_channels`), so only a mask tint is left to draw.
+    pub(crate) fn new(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, output: Option<u32>, live: LiveProposal<'_>, gpu_view: bool) -> Option<Self> {
+        if gpu_view && MaskTint::of(app, idx).is_none() {
+            return None;
+        }
         let p = canvas_picture(app, ctx, idx, output, ProxyPreview::Preview, live)?;
-        let overlay = Overlay::of(app, idx, &p.doc, output);
+        let overlay = if gpu_view { None } else { Overlay::of(app, idx, &p.doc, output) };
         let tint = MaskTint::of(app, idx);
         if overlay.is_none() && tint.is_none() {
             return None;

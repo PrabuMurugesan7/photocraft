@@ -238,7 +238,7 @@ fn overlay_damage_since_the_shown_revision_follows_each_event() {
             Want::Everything,
         ),
     ];
-    check_damage(setup, |app, ctx, since| pass(&OverlayPrep::new(app, ctx, 0, None, None).unwrap().source(app), since), &cases);
+    check_damage(setup, |app, ctx, since| pass(&OverlayPrep::new(app, ctx, 0, None, None, false).unwrap().source(app), since), &cases);
 }
 
 /// A spot channel's edits and the picture under it redraw the overlay that prints it.
@@ -275,7 +275,7 @@ fn overlay_damage_after_a_spot_edit_covers_the_ink() {
             Want::Redraws(all),
         ),
     ];
-    check_damage(setup, |app, ctx, since| pass(&OverlayPrep::new(app, ctx, 0, None, None).unwrap().source(app), since), &cases);
+    check_damage(setup, |app, ctx, since| pass(&OverlayPrep::new(app, ctx, 0, None, None, false).unwrap().source(app), since), &cases);
 }
 
 #[test]
@@ -300,9 +300,9 @@ fn a_channel_view_draws_its_own_picture() {
     let mut app = app_with(8, 4, "#ffffff");
     app.run("select.rect", json!({"x": 0, "y": 0, "width": 4, "height": 4})).unwrap();
     let ctx = app.ctx().clone();
-    assert!(OverlayPrep::new(&mut app, &ctx, 0, None, None).is_none(), "the plain composite has no overlay");
+    assert!(OverlayPrep::new(&mut app, &ctx, 0, None, None, false).is_none(), "the plain composite has no overlay");
     app.run("select.editInQuickMaskMode", json!({})).unwrap();
-    let px = read(&OverlayPrep::new(&mut app, &ctx, 0, None, None).unwrap().source(&app), PixelRect::new(0, 0, 8, 1), 1).pixels;
+    let px = read(&OverlayPrep::new(&mut app, &ctx, 0, None, None, false).unwrap().source(&app), PixelRect::new(0, 0, 8, 1), 1).pixels;
     assert_eq!(Color32::WHITE.blend(px[0]), Color32::WHITE, "selected: nothing over the composite");
     assert_eq!(px[6], Color32::from_rgba_premultiplied(128, 0, 0, 128), "masked: the rubylith");
     let composite = read(&CompositePrep::new(&mut app, &ctx, 0, None, None).unwrap().source(&app), PixelRect::new(0, 0, 8, 1), 1).pixels;
@@ -416,7 +416,7 @@ fn channel_views_show_live_strokes_and_drop_discarded_ones() {
             let st = &app.session.documents()[0];
             crate::channel_view::render(doc, &st.channel_view, rect, 1, crate::channel_view::Look::default(), st.active_layer).unwrap()
         };
-        let shown = |app: &mut PhotocraftApp| read(&OverlayPrep::new(app, &ctx, 0, None, None).unwrap().source(app), stroke, 1).pixels;
+        let shown = |app: &mut PhotocraftApp| read(&OverlayPrep::new(app, &ctx, 0, None, None, false).unwrap().source(app), stroke, 1).pixels;
         let m = egui::Modifiers::NONE;
         crate::canvas::tool_event(&mut app, crate::canvas::ToolEvent::Down { x: 10.0, y: 30.0, pressure: 1.0 }, m);
         crate::canvas::tool_event(&mut app, crate::canvas::ToolEvent::Move { x: 50.0, y: 30.0, pressure: 1.0 }, m);
@@ -454,13 +454,13 @@ mod gpu_tests {
         view.set_color_visible(2, false);
         let ctx = app.ctx().clone();
         let at = PixelRect::new(0, 0, 1, 1);
-        let overlay_before = read(&OverlayPrep::new(&mut app, &ctx, 0, None, None).unwrap().source(&app), at, 1).pixels;
+        let overlay_before = read(&OverlayPrep::new(&mut app, &ctx, 0, None, None, false).unwrap().source(&app), at, 1).pixels;
         let composite_before = read(&CompositePrep::new(&mut app, &ctx, 0, None, None).unwrap().source(&app), at, 1).pixels;
         let id = crate::adjust_dialog::open(&mut app, "image.adjustments.levels").unwrap();
 
         assert!(crate::adjust_dialog::apply_params(&mut app, id, &json!({"inBlack": 100})), "the dialog takes the black point");
         assert!(crate::adjust_preview::display_doc(&mut app, 0).is_some(), "the adjustment previews");
-        let overlay = read(&OverlayPrep::new(&mut app, &ctx, 0, None, None).unwrap().source(&app), at, 1).pixels;
+        let overlay = read(&OverlayPrep::new(&mut app, &ctx, 0, None, None, false).unwrap().source(&app), at, 1).pixels;
         let composite = read(&CompositePrep::new(&mut app, &ctx, 0, None, None).unwrap().source(&app), at, 1).pixels;
         assert_ne!(overlay, overlay_before, "the overlay shows the live preview");
         assert_eq!(composite, composite_before, "the composite shows the document");

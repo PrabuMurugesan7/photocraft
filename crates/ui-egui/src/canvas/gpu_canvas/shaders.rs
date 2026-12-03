@@ -3,8 +3,8 @@ struct View {
     a: vec4<f32>, // screen_w, screen_h, scale (device px per doc px), pixels_per_point
     b: vec4<f32>, // doc origin x, y (device px), doc w, h (doc px)
     c: vec4<f32>, // filter mode, lod, exact doc origin - snapped origin x, y (device px)
-    d: vec4<f32>, // unused, unused, display (0 none, 1 LUT, 2 LUT + gamut, 3 matrix/shaper, 4 view transform LUT), output linear
-    e: vec4<f32>, // unused rgb, gamut warning opacity
+    d: vec4<f32>, // channel pick (0 composite, 1 one channel as gray, 2 channels in colour), unused, display (0 none, 1 LUT, 2 LUT + gamut, 3 matrix/shaper, 4 view transform LUT), output linear
+    e: vec4<f32>, // channels shown (1 or 0 for r, g, b), gamut warning opacity
     f: vec4<f32>, // unused rgb, 32-bit preview gain (2^exposure; 0 = off)
     g: vec4<f32>, // gamut warning rgb, 32-bit preview 1 / gamma
     h: vec4<f32>, // cos, sin, center_doc_x, center_doc_y
@@ -138,6 +138,19 @@ fn fs_tile(in: VOut) -> @location(0) vec4<f32> {
         let i = floor(tt);
         let f = clamp((tt - i - 0.5) * (scale / per) + 0.5, vec2(0.0), vec2(1.0));
         col = textureSampleLevel(tex, samp, (i + 0.5 + f) / texels, 0.0);
+    }
+    if (view.d.x > 0.5) {
+        // Channels panel: the composite flattened onto white, then the shown channels: one as gray, or the shown ones
+        // with the hidden ones zeroed. Raw channel values, opaque, with no display or view transform (`channel_view`).
+        let flat = clamp(col.rgb + vec3(1.0 - col.a), vec3(0.0), vec3(1.0));
+        var shown = flat * view.e.xyz;
+        if (view.d.x < 1.5) {
+            shown = vec3(dot(flat, view.e.xyz));
+        }
+        if (view.d.w > 0.5) {
+            shown = srgb_to_linear(shown);
+        }
+        return vec4(shown, 1.0);
     }
     if (view.d.z > 3.5 && col.a > 0.0) {
         // View › View Transform: the linear value (exposed by the 32-bit preview's gain) through

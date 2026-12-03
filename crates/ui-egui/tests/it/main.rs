@@ -57,6 +57,7 @@ mod gpu_tests {
     mod adjust_preview_gpu;
     mod arbitrary_rotation_preview;
     mod canvas_16f;
+    mod channel_pick_canvas;
     mod checker_canvas;
     mod color_managed_canvas;
     mod display_shadows;

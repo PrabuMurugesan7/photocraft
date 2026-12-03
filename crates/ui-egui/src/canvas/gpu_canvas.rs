@@ -126,6 +126,20 @@ pub struct ViewParams {
     /// before the display LUT; `None` when off. The display LUT must then leave it out
     /// (`ColorState::gpu_canvas_lut`).
     pub hdr: Option<[f32; 2]>,
+    /// The Channels panel's view of an RGB document's colour channels, picked out of the texture by the shader
+    /// instead of drawn by the CPU over it; `None` shows the composite.
+    pub channels: Option<ChannelPick>,
+}
+
+/// Which colour channels of an RGB document's composite a channel view shows (`channel_view::gpu_pick`): the shader
+/// flattens the composite onto white and shows the one channel as gray, or zeroes the hidden ones, with no display
+/// transform, as the CPU's channel view does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChannelPick {
+    /// Red, green and blue shown.
+    pub shown: [bool; 3],
+    /// The one shown channel as gray (Show Channels in Color off).
+    pub gray: bool,
 }
 
 /// When high-bit documents get an `Rgba16Float` canvas texture.

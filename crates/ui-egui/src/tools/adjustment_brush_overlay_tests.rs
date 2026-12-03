@@ -41,7 +41,7 @@ fn mask_at(app: &PhotocraftApp, x: i32, y: i32) -> f32 {
 
 fn prep(app: &mut PhotocraftApp) -> Option<OverlayPrep> {
     let ctx = app.ctx().clone();
-    OverlayPrep::new(app, &ctx, 0, None, None)
+    OverlayPrep::new(app, &ctx, 0, None, None, false)
 }
 
 /// What the canvas's second display draws over pixel (x, y); `None` while it draws nothing.
